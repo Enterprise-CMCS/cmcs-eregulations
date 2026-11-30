@@ -1,3 +1,5 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { createSessionActivityTracker } from "./sessionActivity";
 
 function createDocument({ enabled = "true", url = "/session/activity/" } = {}) {
