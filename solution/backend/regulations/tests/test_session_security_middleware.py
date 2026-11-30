@@ -9,6 +9,11 @@ from regulations.models import SessionSecurityConfiguration
 
 class SessionDict(dict):
     modified = False
+    flushed = False
+
+    def flush(self):
+        self.clear()
+        self.flushed = True
 
 
 def config(**overrides):
@@ -85,3 +90,29 @@ def test_authenticated_enabled_request_initializes_timestamps_and_state():
     assert "session_security_started_at" in current_request.session
     assert "session_security_last_activity_at" in current_request.session
     assert current_request.session.modified is True
+
+
+def test_expired_request_is_flushed_and_continues_as_anonymous():
+    current_request = request()
+    response = object()
+
+    def get_response(request):
+        assert request.user.is_authenticated is False
+        assert request.session_security_expired is True
+        return response
+
+    middleware = SessionSecurityMiddleware(get_response)
+
+    with (
+        patch.object(SessionSecurityConfiguration, "get_solo", return_value=config(idle_timeout_enabled=True)),
+        patch(
+            "regulations.middleware.get_session_timeout_state",
+            return_value=SimpleNamespace(expired=True),
+        ),
+    ):
+        assert middleware(current_request) is response
+
+    assert current_request.session.flushed is True
+    assert current_request.session == {}
+    assert current_request.session_security_policy is None
+    assert current_request.session_security_state is None

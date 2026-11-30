@@ -1,3 +1,5 @@
+from django.contrib.auth.models import AnonymousUser
+
 from regulations.models import SiteConfiguration
 
 from .models import SessionSecurityConfiguration
@@ -37,6 +39,7 @@ class SessionSecurityMiddleware:
     def __call__(self, request):
         request.session_security_policy = None
         request.session_security_state = None
+        request.session_security_expired = False
 
         if not getattr(getattr(request, "user", None), "is_authenticated", False):
             return self.get_response(request)
@@ -47,5 +50,11 @@ class SessionSecurityMiddleware:
 
         if policy.idle_timeout_enabled or policy.absolute_timeout_enabled:
             request.session_security_state = get_session_timeout_state(request.session, policy)
+            if request.session_security_state.expired:
+                request.session.flush()
+                request.user = AnonymousUser()
+                request.session_security_policy = None
+                request.session_security_state = None
+                request.session_security_expired = True
 
         return self.get_response(request)
