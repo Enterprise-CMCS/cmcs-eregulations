@@ -110,6 +110,12 @@ def _serialize_timestamp(value: datetime) -> str:
     return value.isoformat()
 
 
+def _ensure_aware_timestamp(value: datetime) -> datetime:
+    if timezone.is_naive(value):
+        return timezone.make_aware(value, timezone.get_current_timezone())
+    return value
+
+
 def _parse_timestamp(value: object, key: str) -> datetime:
     if not isinstance(value, str):
         raise InvalidSessionTimestamp(f"Session value {key!r} is not a timestamp.")
@@ -131,7 +137,7 @@ def ensure_session_timestamps(session, now: datetime | None = None) -> SessionTi
     receive an inconsistent lifetime.
     """
 
-    now = now or timezone.now()
+    now = _ensure_aware_timestamp(now or timezone.now())
     started_value = session.get(SESSION_STARTED_AT_KEY)
     activity_value = session.get(LAST_ACTIVITY_AT_KEY)
     if started_value is None or activity_value is None:
@@ -150,8 +156,8 @@ def ensure_session_timestamps(session, now: datetime | None = None) -> SessionTi
 def record_session_activity(session, now: datetime | None = None) -> SessionTimestamps:
     """Record activity without changing the session's absolute start time."""
 
+    now = _ensure_aware_timestamp(now or timezone.now())
     timestamps = ensure_session_timestamps(session, now=now)
-    now = now or timezone.now()
     session[LAST_ACTIVITY_AT_KEY] = _serialize_timestamp(now)
     session.modified = True
     return SessionTimestamps(started_at=timestamps.started_at, last_activity_at=now)
@@ -164,7 +170,7 @@ def get_session_timeout_state(
 ) -> SessionTimeoutState:
     """Calculate timeout deadlines and remaining time for a session."""
 
-    now = now or timezone.now()
+    now = _ensure_aware_timestamp(now or timezone.now())
     timestamps = ensure_session_timestamps(session, now=now)
     idle_deadline = (
         timestamps.last_activity_at + policy.idle_timeout
