@@ -54,6 +54,7 @@ import {
 
 import Clickaway from "directives/clickaway";
 import SanitizeHtml from "directives/sanitizeHtml";
+import { startSessionActivityTracking } from "utilities/sessionActivity";
 
 const customElementTags = [
     "su",
@@ -161,6 +162,8 @@ function makeStateful(el) {
 }
 
 function main() {
+    startSessionActivityTracking();
+
     // Must be first, mutates DOM
     highlightText(window.location, "highlight");
 

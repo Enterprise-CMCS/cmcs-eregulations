@@ -2,7 +2,7 @@ import os
 
 from content_search.models import ContentSearchConfiguration
 
-from .models import SiteConfiguration
+from .models import SessionSecurityConfiguration, SiteConfiguration
 
 
 def site_config(request):
@@ -22,3 +22,11 @@ def eua_config(request):
     return {
         'EUA_FEATUREFLAG': EUA_FEATUREFLAG,
     }
+
+
+def session_security_config(request):
+    if not getattr(request.user, "is_authenticated", False):
+        return {"session_activity_enabled": False}
+
+    config = SessionSecurityConfiguration.get_solo()
+    return {"session_activity_enabled": config.idle_timeout_enabled}

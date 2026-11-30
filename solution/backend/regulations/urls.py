@@ -22,6 +22,7 @@ from regulations.views.redirect import RegulationRedirectView
 from regulations.views.regulation_landing import RegulationLandingView
 from regulations.views.resources import ResourcesView
 from regulations.views.search import SearchView
+from regulations.views.session_security import session_activity
 from regulations.views.statute import StatuteView
 from regulations.views.statutes import ActListViewSet, GetStatuteLinkAPIView, StatuteLinkConverterViewSet
 from regulations.views.subjects import SubjectsView
@@ -74,4 +75,5 @@ urlpatterns = [
         path("statute-link/", GetStatuteLinkAPIView.as_view(), name="statute-link"),
     ])),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
+    path('session/activity/', session_activity, name='session_activity'),
 ]
