@@ -162,6 +162,30 @@ def test_expired_api_request_never_redirects_to_login():
         assert middleware(current_request) is response
 
 
+def test_silent_expired_browser_request_continues_as_anonymous():
+    current_request = request(path="/private/", accept="text/html")
+    response = object()
+
+    def get_response(request):
+        assert request.user.is_authenticated is False
+        return response
+
+    middleware = SessionSecurityMiddleware(get_response)
+
+    with (
+        patch.object(
+            SessionSecurityConfiguration,
+            "get_solo",
+            return_value=config(idle_timeout_enabled=True, redirect_to_login_on_timeout=False),
+        ),
+        patch(
+            "regulations.middleware.get_session_timeout_state",
+            return_value=SimpleNamespace(expired=True),
+        ),
+    ):
+        assert middleware(current_request) is response
+
+
 def test_expired_xhr_request_never_redirects_to_login():
     current_request = request(path="/search/", accept="text/html", xhr=True)
     response = object()
