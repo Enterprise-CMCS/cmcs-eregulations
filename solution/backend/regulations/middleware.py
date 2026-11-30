@@ -1,7 +1,11 @@
+from django.contrib.auth import views as auth_views
 from django.contrib.auth.models import AnonymousUser
+from django.shortcuts import redirect
+from django.urls import reverse
 
 from regulations.models import SiteConfiguration
 
+from .logout import build_eua_logout_url
 from .models import SessionSecurityConfiguration
 from .session_security import SessionTimeoutPolicy, get_session_timeout_state
 
@@ -36,6 +40,28 @@ class SessionSecurityMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
+    @staticmethod
+    def _is_browser_navigation(request):
+        if request.headers.get("X-Requested-With", "").lower() == "xmlhttprequest":
+            return False
+        if "text/html" not in request.headers.get("Accept", ""):
+            return False
+        fetch_destination = request.headers.get("Sec-Fetch-Dest")
+        return fetch_destination in (None, "document")
+
+    @staticmethod
+    def _login_redirect(request):
+        return auth_views.redirect_to_login(request.get_full_path(), login_url=reverse("custom_login"))
+
+    def _expired_response(self, request, policy, id_token):
+        if not policy.redirect_to_login_on_timeout or not self._is_browser_navigation(request):
+            return None
+        if policy.logout_scope == SessionSecurityConfiguration.LOGOUT_SCOPE_EUA:
+            eua_logout_url = build_eua_logout_url(request, id_token)
+            if eua_logout_url is not None:
+                return redirect(eua_logout_url)
+        return self._login_redirect(request)
+
     def __call__(self, request):
         request.session_security_policy = None
         request.session_security_state = None
@@ -51,10 +77,14 @@ class SessionSecurityMiddleware:
         if policy.idle_timeout_enabled or policy.absolute_timeout_enabled:
             request.session_security_state = get_session_timeout_state(request.session, policy)
             if request.session_security_state.expired:
+                expired_policy = policy
+                id_token = request.session.get("oidc_id_token")
                 request.session.flush()
                 request.user = AnonymousUser()
                 request.session_security_policy = None
                 request.session_security_state = None
                 request.session_security_expired = True
+                response = self.get_response(request)
+                return self._expired_response(request, expired_policy, id_token) or response
 
         return self.get_response(request)
