@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.db import models
 from solo.models import SingletonModel
 
@@ -86,6 +87,77 @@ class SiteConfiguration(SingletonModel):
 
     class Meta:
         verbose_name = "Site Configuration"
+
+
+class SessionSecurityConfiguration(SingletonModel):
+    LOGOUT_SCOPE_LOCAL = "local"
+    LOGOUT_SCOPE_EUA = "eua"
+    LOGOUT_SCOPE_CHOICES = (
+        (LOGOUT_SCOPE_LOCAL, "Local eRegs session only"),
+        (LOGOUT_SCOPE_EUA, "Local session and EUA session"),
+    )
+
+    idle_timeout_enabled = models.BooleanField(
+        default=False,
+        help_text="Automatically expire authenticated sessions after the configured period without meaningful activity.",
+        verbose_name="Enable idle timeout",
+    )
+    idle_timeout_minutes = models.PositiveIntegerField(
+        default=60,
+        help_text="Minutes of inactivity before an enabled idle timeout expires.",
+        verbose_name="Idle timeout duration (minutes)",
+    )
+    absolute_timeout_enabled = models.BooleanField(
+        default=False,
+        help_text="Automatically expire authenticated sessions after the configured maximum lifetime.",
+        verbose_name="Enable absolute timeout",
+    )
+    absolute_timeout_minutes = models.PositiveIntegerField(
+        default=1440,
+        help_text="Maximum session lifetime in minutes when the absolute timeout is enabled.",
+        verbose_name="Absolute timeout duration (minutes)",
+    )
+    redirect_to_login_on_timeout = models.BooleanField(
+        default=True,
+        help_text="Redirect browser page requests to login after timeout; API and XHR behavior is handled separately.",
+        verbose_name="Redirect to login on timeout",
+    )
+    logout_scope = models.CharField(
+        max_length=5,
+        choices=LOGOUT_SCOPE_CHOICES,
+        default=LOGOUT_SCOPE_LOCAL,
+        help_text="Whether automatic timeout logout ends only eRegs or also the EUA provider session.",
+        verbose_name="Automatic logout scope",
+    )
+
+    def clean(self):
+        super().clean()
+        if self.idle_timeout_enabled and self.idle_timeout_minutes < 1:
+            raise ValidationError({
+                "idle_timeout_minutes": "Idle timeout duration must be at least one minute when enabled."
+            })
+        if self.absolute_timeout_enabled and self.absolute_timeout_minutes < 1:
+            raise ValidationError({
+                "absolute_timeout_minutes": "Absolute timeout duration must be at least one minute when enabled."
+            })
+        if (
+            self.idle_timeout_enabled
+            and self.absolute_timeout_enabled
+            and self.absolute_timeout_minutes < self.idle_timeout_minutes
+        ):
+            raise ValidationError({
+                "absolute_timeout_minutes": "Absolute timeout duration cannot be shorter than the idle timeout."
+            })
+        if self.redirect_to_login_on_timeout is False and self.logout_scope == self.LOGOUT_SCOPE_EUA:
+            raise ValidationError({
+                "logout_scope": "EUA logout requires redirecting the browser to the EUA logout endpoint."
+            })
+
+    def __str__(self):
+        return "Session Security Configuration"
+
+    class Meta:
+        verbose_name = "Session Security Configuration"
 
 
 class StatuteLinkConfiguration(SingletonModel):

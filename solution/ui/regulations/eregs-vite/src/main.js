@@ -11,9 +11,12 @@ import vuetify from "./plugins/vuetify";
 
 import App from "./App.vue";
 import vueRouter from "./router";
+import { startSessionActivityTracking } from "utilities/sessionActivity";
 
 const mountEl = document.querySelector("#vite-app");
 const { siteRoot, isAuthenticated } = mountEl.dataset;
+
+startSessionActivityTracking();
 
 const app = createApp(App);
 app.use(vuetify);

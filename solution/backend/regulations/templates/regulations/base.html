@@ -42,7 +42,11 @@ CSS/Javascript etc., should inherit from this template.
         />
         <link rel="stylesheet" href="{% static 'css/main.css' %}?{{ DEPLOY_NUMBER }}" />
     </head>
-    <body class="ds-base {% block body_class %}{% endblock %}">
+    <body
+        class="ds-base {% block body_class %}{% endblock %}"
+        data-session-activity-enabled="{{ session_activity_enabled|yesno:'true,false' }}"
+        data-session-activity-url="{% url 'session_activity' %}"
+    >
         {% block outside_vue %}{% endblock %}
         <div id="vue-app">
             <div id="app-container">

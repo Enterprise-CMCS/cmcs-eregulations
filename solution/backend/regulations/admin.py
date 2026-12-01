@@ -22,6 +22,7 @@ from user.models import set_department_group_and_division
 
 from .models import (
     RegulationLinkConfiguration,
+    SessionSecurityConfiguration,
     SiteConfiguration,
     StatuteLinkConfiguration,
     StatuteLinkConverter,
@@ -222,6 +223,32 @@ class SiteConfigurationAdmin(SingletonModelAdmin):
             ),
             "description": 'Configure crawling for the whole site and dates for statute sources.'
         }),
+    )
+
+
+@admin.register(SessionSecurityConfiguration)
+class SessionSecurityConfigurationAdmin(SingletonModelAdmin):
+    fieldsets = (
+        (
+            "Timeouts",
+            {
+                "fields": (
+                    "idle_timeout_enabled",
+                    "idle_timeout_minutes",
+                    "absolute_timeout_enabled",
+                    "absolute_timeout_minutes",
+                ),
+            },
+        ),
+        (
+            "Expiration behavior",
+            {
+                "fields": (
+                    "redirect_to_login_on_timeout",
+                    "logout_scope",
+                ),
+            },
+        ),
     )
 
 
