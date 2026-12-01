@@ -244,11 +244,11 @@ describe("Search flow", { scrollBehavior: "center" }, () => {
         cy.get(".doc-type__toggle fieldset > div")
             .eq(0)
             .find("label")
-            .should("have.text", "Regulations");
+            .should("have.text", "Regulations(3)");
         cy.get(".doc-type__toggle fieldset > div")
             .eq(1)
             .find("label")
-            .should("have.text", "Public Resources");
+            .should("have.text", "Public Resources(2)");
         cy.get(".doc-type__toggle fieldset > div").eq(2).should("not.exist");
 
         cy.env(["TEST_USERNAME", "TEST_PASSWORD"]).then(({ TEST_USERNAME, TEST_PASSWORD }) => {
