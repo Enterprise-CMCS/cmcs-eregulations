@@ -40,7 +40,6 @@ This repo is a Django + Vue monorepo with multiple Lambda services and CDK deplo
 - SPA output path: `solution/static-assets/regulations/vite`.
 - Component-lib IIFE output path: `solution/static-assets/regulations/bundles/eregs-main.iife.js`.
 - If a UI change is on reader/classic Django pages, edit `eregs-component-lib`; if it is `/search|/subjects|/statutes|/manual|/pl119-21`, edit `eregs-vite`.
-- When updating `vue` in the frontend `package.json` files (`solution/ui/regulations/`, `eregs-vite/`, `eregs-component-lib/`), also update the pinned jsDelivr Vue CDN URL in `solution/backend/regulations/templates/regulations/base.html` and `CSP_SCRIPT_SRC_ELEM` in `solution/backend/cmcs_regulations/settings/base.py`.
 
 ## Data/Side-Effect Hotspots
 - Saving resources triggers signals that recompute grouped/related fields (`resources/models/groups.py`).
