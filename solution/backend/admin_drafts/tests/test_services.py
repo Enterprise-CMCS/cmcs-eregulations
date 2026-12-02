@@ -13,7 +13,6 @@ from admin_drafts.services import (
     DraftStateError,
     create_draft,
     discard_draft,
-    recover_draft,
     save_attachment,
     save_draft,
 )
@@ -77,30 +76,31 @@ def test_non_owner_cannot_save_or_discard_draft(users, content_type):
 
 
 @pytest.mark.django_db
-def test_superuser_must_recover_before_editing_another_users_draft(users, content_type):
+def test_superuser_can_edit_another_users_draft(users, content_type):
     owner, _, superuser = users
     draft, _ = create_draft(owner, content_type)
 
-    with pytest.raises(DraftAccessError):
-        save_draft(draft, superuser, {"fields": {"title": "Changed"}})
+    saved = save_draft(draft, superuser, {"fields": {"title": "Changed"}})
+
+    assert saved.last_saved_by_id == superuser.pk
 
 
 @pytest.mark.django_db
-def test_only_draft_owner_can_save_attachment_bytes(users, content_type):
+def test_owner_and_superuser_can_save_attachment_bytes(users, content_type):
     owner, other, superuser = users
     draft, _ = create_draft(owner, content_type)
 
-    for user in (other, superuser):
-        uploaded = SimpleUploadedFile("draft.txt", b"data", content_type="text/plain")
-        with pytest.raises(DraftAccessError):
-            save_attachment(draft, user, uploaded, field_name="file_upload")
+    uploaded = SimpleUploadedFile("draft.txt", b"data", content_type="text/plain")
+    with pytest.raises(DraftAccessError):
+        save_attachment(draft, other, uploaded, field_name="file_upload")
 
-    assert not AdminDraftAttachment.objects.filter(draft=draft).exists()
+    save_attachment(draft, superuser, uploaded, field_name="file_upload")
+    assert AdminDraftAttachment.objects.filter(draft=draft).exists()
 
 
 @pytest.mark.django_db
 def test_disabled_configuration_blocks_new_draft_and_persistence_operations(users, content_type):
-    owner, _, superuser = users
+    owner, _, _ = users
     draft, _ = create_draft(owner, content_type)
     config = AdminDraftConfiguration.get_solo()
     config.drafts_enabled = False
@@ -110,8 +110,6 @@ def test_disabled_configuration_blocks_new_draft_and_persistence_operations(user
         create_draft(owner, content_type)
     with pytest.raises(DraftStateError, match="disabled"):
         save_draft(draft, owner, {})
-    with pytest.raises(DraftStateError, match="disabled"):
-        recover_draft(draft, superuser)
 
 
 @pytest.mark.django_db
@@ -128,32 +126,7 @@ def test_discard_clears_payload_and_attachment(users, content_type):
         content_bytes=b"data",
     )
 
-    discarded = discard_draft(draft, owner)
-    discarded.refresh_from_db()
-
-    assert discarded.status == AdminDraft.STATUS_DISCARDED
-    assert discarded.payload == {}
-    assert not AdminDraftAttachment.objects.filter(draft=discarded).exists()
-
-
-@pytest.mark.django_db
-def test_superuser_recovers_by_cloning_draft(users, content_type):
-    owner, _, superuser = users
-    draft, _ = create_draft(owner, content_type, payload={"fields": {"title": "Draft"}})
-    AdminDraftAttachment.objects.create(
-        draft=draft,
-        field_name="file_upload",
-        original_filename="draft.txt",
-        content_type="text/plain",
-        size=4,
-        sha256="a" * 64,
-        content_bytes=b"data",
-    )
-
-    recovered = recover_draft(draft, superuser)
-
-    assert recovered.pk != draft.pk
-    assert recovered.owner_id == superuser.pk
-    assert recovered.recovered_from_id == draft.pk
-    assert recovered.payload == draft.payload
-    assert bytes(recovered.attachment.content_bytes) == b"data"
+    draft_pk = draft.pk
+    discard_draft(draft, owner)
+    assert not AdminDraft.objects.filter(pk=draft_pk).exists()
+    assert not AdminDraftAttachment.objects.filter(draft_id=draft_pk).exists()

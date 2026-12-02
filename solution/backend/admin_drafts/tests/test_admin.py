@@ -63,6 +63,5 @@ def test_superuser_can_discard_selected_drafts(users, draft):
         follow=True,
     )
 
-    draft.refresh_from_db()
     assert response.status_code == 200
-    assert draft.status == AdminDraft.STATUS_DISCARDED
+    assert not AdminDraft.objects.filter(pk=draft.pk).exists()

@@ -39,19 +39,6 @@ class AdminDraftConfiguration(SingletonModel):
 class AdminDraft(models.Model):
     """A user-owned, unpublished snapshot of an opt-in Admin form."""
 
-    STATUS_ACTIVE = "active"
-    STATUS_PUBLISHED = "published"
-    STATUS_DISCARDED = "discarded"
-    STATUS_EXPIRED = "expired"
-    STATUS_CONFLICTED = "conflicted"
-    STATUS_CHOICES = (
-        (STATUS_ACTIVE, "Active"),
-        (STATUS_PUBLISHED, "Published"),
-        (STATUS_DISCARDED, "Discarded"),
-        (STATUS_EXPIRED, "Expired"),
-        (STATUS_CONFLICTED, "Conflicted"),
-    )
-
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -70,7 +57,6 @@ class AdminDraft(models.Model):
     base_snapshot = models.JSONField(default=dict)
     base_revision = models.CharField(max_length=255, blank=True)
     draft_revision = models.PositiveIntegerField(default=0)
-    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
     last_saved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -78,25 +64,9 @@ class AdminDraft(models.Model):
         blank=True,
         related_name="admin_drafts_last_saved",
     )
-    published_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="admin_drafts_published",
-    )
-    recovered_from = models.ForeignKey(
-        "self",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="recovered_drafts",
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     expires_at = models.DateTimeField(null=True, blank=True)
-    published_at = models.DateTimeField(null=True, blank=True)
-    discarded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Draft"
@@ -105,14 +75,14 @@ class AdminDraft(models.Model):
         constraints = (
             models.UniqueConstraint(
                 fields=("owner", "content_type", "target_object_id"),
-                condition=models.Q(status="active", target_object_id__isnull=False),
-                name="admin_draft_one_active_existing",
+                condition=models.Q(target_object_id__isnull=False),
+                name="admin_draft_one_existing",
             ),
         )
         indexes = (
-            models.Index(fields=("owner", "status", "updated_at")),
-            models.Index(fields=("content_type", "target_object_id", "status")),
-            models.Index(fields=("status", "expires_at")),
+            models.Index(fields=("owner", "updated_at")),
+            models.Index(fields=("content_type", "target_object_id")),
+            models.Index(fields=("expires_at",)),
         )
 
     def __str__(self):

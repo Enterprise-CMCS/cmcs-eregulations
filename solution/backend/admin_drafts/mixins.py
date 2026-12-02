@@ -15,7 +15,7 @@ from django.utils.http import urlencode
 from .auth import admin_login_path
 from .models import AdminDraft, AdminDraftConfiguration
 from .serialization import payload_diff_paths, serialize_form_payload
-from .services import can_edit_draft, create_draft, publish_draft
+from .services import can_manage_draft, create_draft, publish_draft
 
 
 class DraftableAdminMixin:
@@ -37,7 +37,7 @@ class DraftableAdminMixin:
             draft = AdminDraft.objects.get(pk=UUID(draft_id))
         except (AdminDraft.DoesNotExist, ValueError):
             raise PermissionDenied("The requested draft does not exist.")
-        if not can_edit_draft(request.user, draft):
+        if not can_manage_draft(request.user, draft):
             raise PermissionDenied("You do not have access to the requested draft.")
         return draft
 
@@ -47,8 +47,6 @@ class DraftableAdminMixin:
         target_id = str(obj.pk) if obj is not None and obj.pk is not None else None
         if draft.target_object_id != target_id:
             raise PermissionDenied("The draft does not belong to this Admin object.")
-        if draft.status != AdminDraft.STATUS_ACTIVE:
-            raise PermissionDenied("The requested draft is no longer active.")
 
     @staticmethod
     def _restore_form(form, payload):

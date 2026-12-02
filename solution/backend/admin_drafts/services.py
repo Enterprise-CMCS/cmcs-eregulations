@@ -48,14 +48,6 @@ def can_manage_draft(user, draft):
     return bool(user and user.is_authenticated and (user.is_superuser or draft.owner_id == user.pk))
 
 
-def can_edit_draft(user, draft):
-    return bool(user and user.is_authenticated and draft.owner_id == user.pk)
-
-
-def can_discard_draft(user, draft):
-    return bool(user and user.is_authenticated and (user.is_superuser or draft.owner_id == user.pk))
-
-
 def get_active_draft(owner, target=None, content_type=None):
     """Return the owner’s active draft for an existing object, if present."""
 
@@ -69,7 +61,6 @@ def get_active_draft(owner, target=None, content_type=None):
         owner=owner,
         content_type=content_type,
         target_object_id=target_object_id,
-        status=AdminDraft.STATUS_ACTIVE,
     ).first()
 
 
@@ -91,7 +82,6 @@ def create_draft(owner, content_type, *, target=None, label="", payload=None, ba
             owner=owner,
             content_type=content_type,
             target_object_id=target_object_id,
-            status=AdminDraft.STATUS_ACTIVE,
         ).first()
         if existing:
             return existing, False
@@ -116,10 +106,8 @@ def save_draft(draft, user, payload, *, expected_revision=None, label=None, now=
 
     _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
-    if not can_edit_draft(user, draft):
+    if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
-    if draft.status != AdminDraft.STATUS_ACTIVE:
-        raise DraftStateError("Only active drafts can be saved.")
     if expected_revision is not None and draft.draft_revision != expected_revision:
         raise DraftRevisionConflict("The draft was changed by another request.")
     if not isinstance(payload, dict):
@@ -142,10 +130,8 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
 
     _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
-    if not can_edit_draft(user, draft):
+    if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
-    if draft.status != AdminDraft.STATUS_ACTIVE:
-        raise DraftStateError("Only active drafts can receive attachments.")
     if not field_name:
         raise DraftStateError("An attachment field name is required.")
 
@@ -178,19 +164,11 @@ def publish_draft(draft, user, *, target=None, now=None):
 
     _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
-    if not can_edit_draft(user, draft):
+    if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
-    if draft.status != AdminDraft.STATUS_ACTIVE:
-        raise DraftStateError("Only active drafts can be published.")
 
-    now = now or timezone.now()
     if target is not None:
         draft.target_object_id = str(target.pk)
-    draft.status = AdminDraft.STATUS_PUBLISHED
-    draft.published_by = user
-    draft.published_at = now
-    draft.expires_at = None
-    draft.save(update_fields=("target_object_id", "status", "published_by", "published_at", "expires_at", "updated_at"))
     attachment = getattr(draft, "attachment", None)
     if attachment is not None:
         attachment.delete()
@@ -200,14 +178,13 @@ def publish_draft(draft, user, *, target=None, now=None):
 
 @transaction.atomic
 def expire_drafts(*, now=None, batch_size=100):
-    """Expire due active drafts in bounded, idempotent batches."""
+    """Delete due drafts in bounded, idempotent batches."""
 
     now = now or timezone.now()
     total = 0
     while True:
         draft_ids = list(
             AdminDraft.objects.filter(
-                status=AdminDraft.STATUS_ACTIVE,
                 expires_at__isnull=False,
                 expires_at__lte=now,
             ).values_list("pk", flat=True)[:batch_size]
@@ -215,75 +192,17 @@ def expire_drafts(*, now=None, batch_size=100):
         if not draft_ids:
             return total
 
-        AdminDraftAttachment.objects.filter(draft_id__in=draft_ids).delete()
-        total += AdminDraft.objects.filter(pk__in=draft_ids).update(
-            status=AdminDraft.STATUS_EXPIRED,
-            payload={},
-            base_snapshot={},
-            expires_at=None,
-            updated_at=now,
-        )
+        drafts = AdminDraft.objects.filter(pk__in=draft_ids)
+        total += drafts.count()
+        drafts.delete()
 
 
 @transaction.atomic
 def discard_draft(draft, user, *, now=None):
-    """Discard draft content while leaving every canonical object untouched."""
+    """Delete a draft while leaving every canonical object untouched."""
 
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
     if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
-    if draft.status in {AdminDraft.STATUS_PUBLISHED, AdminDraft.STATUS_EXPIRED}:
-        raise DraftStateError("This draft can no longer be discarded.")
-
-    now = now or timezone.now()
-    attachment = getattr(draft, "attachment", None)
-    if attachment is not None:
-        attachment.delete()
-    draft.payload = {}
-    draft.status = AdminDraft.STATUS_DISCARDED
-    draft.discarded_at = now
-    draft.expires_at = None
-    draft.draft_revision += 1
-    draft.save(update_fields=("payload", "status", "discarded_at", "expires_at", "draft_revision", "updated_at"))
-    return draft
-
-
-@transaction.atomic
-def recover_draft(draft, superuser, *, now=None):
-    """Clone an active draft into a new draft owned by a superuser."""
-
-    _ensure_drafts_enabled()
-    draft = AdminDraft.objects.get(pk=draft.pk)
-    if not superuser.is_authenticated or not superuser.is_superuser:
-        raise DraftAccessError("Only superusers can recover another user’s draft.")
-    if draft.status != AdminDraft.STATUS_ACTIVE:
-        raise DraftStateError("Only active drafts can be recovered.")
-
-    now = now or timezone.now()
-    recovered, _ = create_draft(
-        superuser,
-        draft.content_type,
-        target=draft.target if draft.target_object_id else None,
-        label=draft.label,
-        payload=draft.payload,
-        base_snapshot=draft.base_snapshot,
-        now=now,
-    )
-    recovered.recovered_from = draft
-    recovered.save(update_fields=("recovered_from",))
-    if hasattr(draft, "attachment"):
-        attachment = draft.attachment
-        from .models import AdminDraftAttachment
-
-        AdminDraftAttachment.objects.update_or_create(
-            draft=recovered,
-            defaults={
-                "field_name": attachment.field_name,
-                "original_filename": attachment.original_filename,
-                "content_type": attachment.content_type,
-                "size": attachment.size,
-                "sha256": attachment.sha256,
-                "content_bytes": attachment.content_bytes,
-            },
-        )
-    return recovered
+    draft.delete()
+    return None

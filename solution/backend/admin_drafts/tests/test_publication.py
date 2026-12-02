@@ -81,7 +81,7 @@ def test_canonical_change_conflict_blocks_publication_and_preserves_newer_value(
     assert response.status_code == 302
     assert "conflict=1" in response["Location"]
     assert configuration.retention_days == 300
-    assert draft.status == AdminDraft.STATUS_ACTIVE
+    assert AdminDraft.objects.filter(pk=draft.pk).exists()
 
 
 @pytest.mark.django_db

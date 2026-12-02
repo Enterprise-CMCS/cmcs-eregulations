@@ -10,7 +10,7 @@ from admin_drafts.services import create_draft, expire_drafts
 
 
 @pytest.mark.django_db
-def test_expire_drafts_clears_due_content_and_attachment_but_keeps_metadata():
+def test_expire_drafts_deletes_due_content_and_attachment():
     owner = get_user_model().objects.create_user(username="owner")
     content_type = ContentType.objects.get_for_model(AdminDraft)
     now = timezone.now()
@@ -29,11 +29,7 @@ def test_expire_drafts_clears_due_content_and_attachment_but_keeps_metadata():
     future, _ = create_draft(owner, content_type, payload={"fields": {"title": "Future"}}, now=now)
 
     assert expire_drafts(now=now, batch_size=1) == 1
-    expired.refresh_from_db()
-    future.refresh_from_db()
-    assert expired.status == AdminDraft.STATUS_EXPIRED
-    assert expired.payload == {}
-    assert expired.owner_id == owner.pk
-    assert not AdminDraftAttachment.objects.filter(draft=expired).exists()
-    assert future.status == AdminDraft.STATUS_ACTIVE
+    assert not AdminDraft.objects.filter(pk=expired.pk).exists()
+    assert not AdminDraftAttachment.objects.filter(draft_id=expired.pk).exists()
+    assert AdminDraft.objects.filter(pk=future.pk).exists()
     assert expire_drafts(now=now, batch_size=1) == 0

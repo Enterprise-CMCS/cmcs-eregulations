@@ -88,7 +88,7 @@ def test_draft_save_returns_conflict_without_overwriting(users, draft):
 
 
 @pytest.mark.django_db
-def test_disabled_configuration_blocks_draft_save_and_recovery(users, draft):
+def test_disabled_configuration_blocks_draft_save(users, draft):
     config = AdminDraftConfiguration.get_solo()
     config.drafts_enabled = False
     config.save()
@@ -101,11 +101,7 @@ def test_disabled_configuration_blocks_draft_save_and_recovery(users, draft):
         data=json.dumps(body),
         content_type="application/json",
     )
-    client.force_login(users[2])
-    recover_response = client.post(reverse("admin_drafts:recover", args=[draft.pk]))
-
     assert save_response.status_code == 400
-    assert recover_response.status_code == 400
     draft.refresh_from_db()
     assert draft.payload == {"fields": {"title": "Draft"}}
 
@@ -120,19 +116,6 @@ def test_other_user_cannot_retrieve_or_discard_draft(users, draft):
 
     assert detail.status_code == 403
     assert discard.status_code == 403
-
-
-@pytest.mark.django_db
-def test_superuser_can_recover_draft_by_cloning_it(users, draft):
-    client = Client()
-    _login(client, users[2])
-
-    response = client.post(reverse("admin_drafts:recover", args=[draft.pk]))
-
-    assert response.status_code == 201
-    recovered = AdminDraft.objects.get(pk=response.json()["id"])
-    assert recovered.owner_id == users[2].pk
-    assert recovered.recovered_from_id == draft.pk
 
 
 @pytest.mark.django_db

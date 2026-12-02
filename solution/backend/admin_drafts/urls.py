@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import draft_attachment, draft_detail, draft_discard, draft_list, draft_recover, draft_save
+from .views import draft_attachment, draft_detail, draft_discard, draft_list, draft_save
 
 app_name = "admin_drafts"
 
@@ -10,5 +10,4 @@ urlpatterns = [
     path("<uuid:draft_id>/save/", draft_save, name="save"),
     path("<uuid:draft_id>/discard/", draft_discard, name="discard"),
     path("<uuid:draft_id>/attachment/", draft_attachment, name="attachment"),
-    path("<uuid:draft_id>/recover/", draft_recover, name="recover"),
 ]

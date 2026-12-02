@@ -21,7 +21,6 @@ def test_admin_draft_supports_new_object_payloads():
 
     assert isinstance(draft.pk, uuid.UUID)
     assert draft.target_object_id is None
-    assert draft.status == AdminDraft.STATUS_ACTIVE
     assert draft.payload["fields"]["title"] == "Unpublished"
 
 

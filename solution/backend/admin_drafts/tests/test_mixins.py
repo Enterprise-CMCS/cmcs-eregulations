@@ -11,17 +11,17 @@ class DraftConfigurationAdmin(DraftableAdminMixin, admin.ModelAdmin):
     fields = ("drafts_enabled", "retention_days", "max_attachment_size_mb")
 
 
-class DraftRecoveryInline(admin.StackedInline):
+class DraftOwnerInline(admin.StackedInline):
     model = AdminDraft
-    fk_name = "recovered_from"
+    fk_name = "owner"
     extra = 0
     max_num = 3
     fields = ("label",)
 
 
 class DraftParentAdmin(DraftableAdminMixin, admin.ModelAdmin):
-    fields = ("label",)
-    inlines = (DraftRecoveryInline,)
+    fields = ("username",)
+    inlines = (DraftOwnerInline,)
 
 
 @pytest.mark.django_db
@@ -69,10 +69,8 @@ def test_mixin_restores_existing_draft_values_without_saving_canonical_object():
 @pytest.mark.django_db
 def test_mixin_reconstructs_new_inline_rows_from_resumed_draft():
     user = get_user_model().objects.create_superuser(username="root")
-    if AdminDraft not in admin.site._registry:
-        admin.site.register(AdminDraft, DraftParentAdmin)
-    model_admin = DraftParentAdmin(AdminDraft, admin.site)
-    first_request = RequestFactory().get("/admin/admin_drafts/admindraft/add/")
+    model_admin = DraftParentAdmin(get_user_model(), admin.site)
+    first_request = RequestFactory().get("/admin/auth/user/add/")
     first_request.user = user
     first_response = model_admin.add_view(first_request)
     draft = first_response.context_data["admin_draft"]
@@ -83,7 +81,7 @@ def test_mixin_reconstructs_new_inline_rows_from_resumed_draft():
     ]
     draft.save(update_fields=("payload",))
 
-    request = RequestFactory().get(f"/admin/admin_drafts/admindraft/add/?draft={draft.pk}")
+    request = RequestFactory().get(f"/admin/auth/user/add/?draft={draft.pk}")
     request.user = user
     response = model_admin.add_view(request)
     formset = response.context_data["inline_admin_formsets"][0].formset
