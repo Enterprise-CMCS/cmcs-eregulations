@@ -1,6 +1,21 @@
 {% extends "admin/change_form.html" %}
 {% load admin_modify static %}
 
+{% block extrastyle %}
+    {{ block.super }}
+    <style>
+        #admin-draft-status {
+            display: block;
+            line-height: 20px;
+            padding: 3px 12px;
+        }
+
+        .object-tools li {
+            vertical-align: middle;
+        }
+    </style>
+{% endblock %}
+
 {% block object-tools %}
     {% if admin_draft and not is_popup %}
         <ul class="object-tools">
