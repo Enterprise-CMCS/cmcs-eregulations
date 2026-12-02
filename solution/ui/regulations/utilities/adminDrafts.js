@@ -248,7 +248,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     const discardedFormUrl = () => {
         const url = new URL(windowObject.location.href);
         url.searchParams.delete("draft");
-        url.searchParams.set("view_current", "1");
+        url.searchParams.delete("view_current");
         return `${url.pathname}${url.search}${url.hash}`;
     };
 

@@ -172,7 +172,7 @@ describe("admin draft tracker", () => {
         document.querySelector("#admin-draft-discard").dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
         await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(
-            "/admin/resources/publiclink/add/?foo=bar&view_current=1",
+            "/admin/resources/publiclink/add/?foo=bar",
         ));
         tracker.destroy();
     });
