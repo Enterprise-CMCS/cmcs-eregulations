@@ -31,6 +31,7 @@ urlpatterns = [
     path('', include('regulations.urls')),
     path('favicon.ico', RedirectView.as_view(url=settings.STATIC_URL + 'images/favicon/favicon.ico')),
     path('admin/login/', AdminLoginView.as_view(), name='login'),
+    path('admin/drafts/', include('admin_drafts.urls')),
     path('admin/', admin.site.urls, name="admin"),
     path('robots.txt', TemplateView.as_view(template_name="robots.txt", content_type="text/plain")),
     path('__debug__/', include('debug_toolbar.urls')),
