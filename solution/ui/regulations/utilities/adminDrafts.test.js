@@ -62,6 +62,11 @@ describe("admin draft tracker", () => {
         delete state.dataset.draftSaveUrl;
         state.dataset.draftCreateUrl = "/admin/drafts/create/";
         state.dataset.draftBaseToken = "signed-base-token";
+        state.dataset.draftPending = "true";
+        const discardButton = document.querySelector("#admin-draft-discard");
+        discardButton.className = "admin-draft-disabled";
+        discardButton.setAttribute("aria-disabled", "true");
+        discardButton.setAttribute("tabindex", "-1");
         const fetchFunction = vi.fn().mockResolvedValue({
             ok: true,
             status: 201,
@@ -85,6 +90,9 @@ describe("admin draft tracker", () => {
         expect(JSON.parse(fetchFunction.mock.calls[0][1].body).base_token).toBe("signed-base-token");
         expect(state.dataset.draftId).toBe("created-draft");
         expect(state.dataset.draftSaveUrl).toBe("/admin/drafts/created-draft/save/");
+        expect(discardButton.className).toBe("");
+        expect(discardButton.hasAttribute("aria-disabled")).toBe(false);
+        expect(discardButton.hasAttribute("tabindex")).toBe(false);
         tracker.destroy();
     });
 

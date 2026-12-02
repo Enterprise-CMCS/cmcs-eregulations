@@ -17,6 +17,12 @@
         .object-tools li + li {
             margin-left: 6px;
         }
+
+        #admin-draft-discard.admin-draft-disabled {
+            cursor: default;
+            opacity: 0.5;
+            pointer-events: none;
+        }
     </style>
 {% endblock %}
 
@@ -25,7 +31,7 @@
         {% if admin_draft or admin_draft_pending %}
             <ul class="object-tools">
                 <li><span id="admin-draft-status" role="status" aria-live="polite">{% if admin_draft %}Draft saved{% else %}Draft not saved{% endif %}</span></li>
-                <li><a href="#" id="admin-draft-discard"{% if admin_draft_pending %} style="display: none;"{% endif %}>Discard draft</a></li>
+                <li><a href="#" id="admin-draft-discard"{% if admin_draft_pending %} aria-disabled="true" class="admin-draft-disabled" tabindex="-1"{% endif %}>Discard draft</a></li>
                 {% if change %}{% change_form_object_tools %}{% endif %}
             </ul>
         {% else %}

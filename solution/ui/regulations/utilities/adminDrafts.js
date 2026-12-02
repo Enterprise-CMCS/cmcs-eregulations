@@ -115,7 +115,11 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         state.dataset.draftDiscardUrl = result.discard_url;
         state.dataset.draftAttachmentUrl = result.attachment_url;
         state.dataset.draftPending = "false";
-        if (discardButton) discardButton.style.display = "";
+        if (discardButton) {
+            discardButton.classList.remove("admin-draft-disabled");
+            discardButton.removeAttribute("aria-disabled");
+            discardButton.removeAttribute("tabindex");
+        }
         delete state.dataset.draftCreateUrl;
         delete state.dataset.draftBaseToken;
     };
@@ -253,6 +257,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     };
 
     const discard = async () => {
+        if (!state.dataset.draftDiscardUrl) return;
         if (!windowObject.confirm("Discard this draft? This cannot be undone.")) return;
         windowObject.clearTimeout(saveTimer);
         const response = await fetchFunction(state.dataset.draftDiscardUrl, {
