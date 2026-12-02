@@ -21,7 +21,7 @@ function createPage() {
             <input name="file_upload" type="file">
             <button type="submit" name="_save">Save</button>
         </form>
-        <button id="admin-draft-discard" type="button">Discard draft</button>
+        <a id="admin-draft-discard" href="#">Discard draft</a>
         <span id="admin-draft-status" role="status">Draft saved</span>
     `;
 }

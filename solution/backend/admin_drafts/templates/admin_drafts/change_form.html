@@ -1,5 +1,17 @@
 {% extends "admin/change_form.html" %}
-{% load static %}
+{% load admin_modify static %}
+
+{% block object-tools %}
+    {% if admin_draft and not is_popup %}
+        <ul class="object-tools">
+            <li><span id="admin-draft-status" role="status" aria-live="polite">Draft saved</span></li>
+            <li><a href="#" id="admin-draft-discard">Discard draft</a></li>
+            {% if change %}{% change_form_object_tools %}{% endif %}
+        </ul>
+    {% else %}
+        {{ block.super }}
+    {% endif %}
+{% endblock %}
 
 {% block form_top %}
     {{ block.super }}
@@ -22,9 +34,7 @@
             data-login-url="{{ admin_draft_login_url }}"
             data-discard-redirect-url="{{ admin_draft_discard_redirect_url }}"
         ></div>
-        <span id="admin-draft-status" role="status" aria-live="polite">Draft saved</span>
         <input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">
-        <button id="admin-draft-discard" type="button">Discard draft</button>
     {% endif %}
 {% endblock %}
 

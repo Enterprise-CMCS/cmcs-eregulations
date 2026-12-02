@@ -246,7 +246,11 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     form.addEventListener("input", scheduleSave);
     form.addEventListener("change", scheduleSave);
     const discardButton = documentObject.querySelector("#admin-draft-discard");
-    discardButton?.addEventListener("click", discard);
+    const handleDiscardClick = (event) => {
+        event.preventDefault();
+        discard();
+    };
+    discardButton?.addEventListener("click", handleDiscardClick);
     const fileInput = form.querySelector("input[type='file'][name]");
     const handleFileChange = () => uploadAttachment(fileInput).catch(() => undefined);
     fileInput?.addEventListener("change", handleFileChange);
@@ -259,7 +263,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         windowObject.clearTimeout(saveTimer);
         form.removeEventListener("input", scheduleSave);
         form.removeEventListener("change", scheduleSave);
-        discardButton?.removeEventListener("click", discard);
+        discardButton?.removeEventListener("click", handleDiscardClick);
         fileInput?.removeEventListener("change", handleFileChange);
         documentObject.removeEventListener("click", handleClick);
         documentObject.removeEventListener("visibilitychange", handleVisibilityChange);
