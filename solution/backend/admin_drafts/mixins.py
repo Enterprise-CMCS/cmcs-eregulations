@@ -1,10 +1,12 @@
 from copy import copy
+from io import BytesIO
 from uuid import UUID
 
 from django.contrib import messages
 from django.contrib.admin.utils import flatten_fieldsets, unquote
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
+from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import urlencode
@@ -116,6 +118,23 @@ class DraftableAdminMixin:
         formsets, _ = self._create_formsets(request, obj, obj is not None)
         return serialize_form_payload(form, formsets)
 
+    @staticmethod
+    def _restore_attachment(request, draft):
+        attachment = getattr(draft, "attachment", None)
+        if attachment is None or attachment.field_name in request.FILES:
+            return
+        files = request.FILES.copy()
+        content = bytes(attachment.content_bytes)
+        files[attachment.field_name] = InMemoryUploadedFile(
+            BytesIO(content),
+            attachment.field_name,
+            attachment.original_filename,
+            attachment.content_type or "application/octet-stream",
+            len(content),
+            None,
+        )
+        request._files = files
+
     def _conflict_fields(self, draft, current_payload, submitted_payload):
         canonical_changes = payload_diff_paths(draft.base_snapshot, current_payload)
         submitted_changes = payload_diff_paths(draft.base_snapshot, submitted_payload)
@@ -157,6 +176,7 @@ class DraftableAdminMixin:
                     )
                     if conflicts:
                         return self._conflict_response(request, draft, conflicts)
+                self._restore_attachment(request, draft)
 
         response = super().changeform_view(request, object_id, form_url, extra_context)
         if request.method == "POST" and draft is not None:
