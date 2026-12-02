@@ -3,6 +3,7 @@ import json
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
+from .auth import admin_reauthentication_url
 from .models import AdminDraft
 from .services import (
     DraftAccessError,
@@ -19,8 +20,17 @@ def _authenticated_staff(request):
     return bool(request.user.is_authenticated and request.user.is_staff)
 
 
-def _unauthorized_response():
-    return JsonResponse({"detail": "Authentication is required."}, status=401)
+def _unauthorized_response(request):
+    return JsonResponse(
+        {
+            "detail": "Authentication is required.",
+            "reauthentication_url": admin_reauthentication_url(
+                request,
+                request.headers.get("X-Admin-Draft-Next"),
+            ),
+        },
+        status=401,
+    )
 
 
 def _draft_data(draft):
@@ -41,7 +51,7 @@ def _draft_data(draft):
 @require_GET
 def draft_list(request):
     if not _authenticated_staff(request):
-        return _unauthorized_response()
+        return _unauthorized_response(request)
 
     drafts = AdminDraft.objects.filter(status=AdminDraft.STATUS_ACTIVE)
     if not request.user.is_superuser:
@@ -52,7 +62,7 @@ def draft_list(request):
 @require_GET
 def draft_detail(request, draft_id):
     if not _authenticated_staff(request):
-        return _unauthorized_response()
+        return _unauthorized_response(request)
     try:
         draft = AdminDraft.objects.get(pk=draft_id)
     except AdminDraft.DoesNotExist:
@@ -65,7 +75,7 @@ def draft_detail(request, draft_id):
 @require_POST
 def draft_save(request, draft_id):
     if not _authenticated_staff(request):
-        return _unauthorized_response()
+        return _unauthorized_response(request)
     try:
         draft = AdminDraft.objects.get(pk=draft_id)
     except AdminDraft.DoesNotExist:
@@ -100,7 +110,7 @@ def draft_save(request, draft_id):
 @require_POST
 def draft_discard(request, draft_id):
     if not _authenticated_staff(request):
-        return _unauthorized_response()
+        return _unauthorized_response(request)
     try:
         draft = AdminDraft.objects.get(pk=draft_id)
     except AdminDraft.DoesNotExist:
@@ -117,7 +127,7 @@ def draft_discard(request, draft_id):
 @require_POST
 def draft_attachment(request, draft_id):
     if not _authenticated_staff(request):
-        return _unauthorized_response()
+        return _unauthorized_response(request)
     try:
         draft = AdminDraft.objects.get(pk=draft_id)
     except AdminDraft.DoesNotExist:

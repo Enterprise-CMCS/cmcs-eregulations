@@ -9,6 +9,7 @@ from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import urlencode
 
+from .auth import admin_login_path
 from .models import AdminDraft, AdminDraftConfiguration
 from .serialization import payload_diff_paths, serialize_form_payload
 from .services import can_manage_draft, create_draft, publish_draft
@@ -163,7 +164,7 @@ class DraftableAdminMixin:
             if response.status_code in {301, 302, 303, 307, 308} and saved_object is not None:
                 publish_draft(draft, request.user, target=saved_object)
             if hasattr(response, "context_data"):
-                response.context_data.update(self._draft_context(draft))
+                response.context_data.update(self._draft_context(request, draft))
             return response
         if request.method != "GET" or not hasattr(response, "context_data"):
             return response
@@ -180,7 +181,7 @@ class DraftableAdminMixin:
 
         self._restore_form(context["adminform"].form, draft.payload)
         self._restore_inline_formsets(context.get("inline_admin_formsets", ()), draft.payload)
-        context.update(self._draft_context(draft))
+        context.update(self._draft_context(request, draft))
         if request.GET.get("conflict") == "1" and context.get("original") is not None:
             context["admin_draft_conflicts"] = self._conflict_fields(
                 draft,
@@ -190,7 +191,7 @@ class DraftableAdminMixin:
             context["admin_draft_current_url"] = self._current_admin_url(context["original"])
         return response
 
-    def _draft_context(self, draft):
+    def _draft_context(self, request, draft):
         return {
             "admin_draft": draft,
             "admin_draft_id": str(draft.pk),
@@ -202,4 +203,5 @@ class DraftableAdminMixin:
             "admin_draft_discard_redirect_url": reverse(
                 f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
             ),
+            "admin_draft_login_url": admin_login_path(request),
         }

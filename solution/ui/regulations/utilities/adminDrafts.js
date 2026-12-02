@@ -17,6 +17,10 @@ function csrfToken(documentObject) {
     return cookie ? decodeURIComponent(cookie.slice("csrftoken=".length)) : "";
 }
 
+function nextPath(windowObject) {
+    return `${windowObject.location.pathname}${windowObject.location.search}`;
+}
+
 function addValue(target, name, value) {
     if (target[name] === undefined) {
         target[name] = value;
@@ -90,7 +94,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     };
 
     const reauthenticate = () => {
-        const next = `${windowObject.location.pathname}${windowObject.location.search}`;
+        const next = nextPath(windowObject);
         const loginUrl = state.dataset.loginUrl || "/login/";
         const separator = loginUrl.includes("?") ? "&" : "?";
         windowObject.location.assign(`${loginUrl}${separator}next=${encodeURIComponent(next)}`);
@@ -114,6 +118,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                 headers: {
                     "Content-Type": "application/json",
                     "X-CSRFToken": csrfToken(documentObject),
+                    "X-Admin-Draft-Next": nextPath(windowObject),
                 },
                 body,
             });
@@ -148,7 +153,10 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         attachmentUpload = fetchFunction(state.dataset.draftAttachmentUrl, {
             method: "POST",
             credentials: "same-origin",
-            headers: { "X-CSRFToken": csrfToken(documentObject) },
+            headers: {
+                "X-CSRFToken": csrfToken(documentObject),
+                "X-Admin-Draft-Next": nextPath(windowObject),
+            },
             body,
         }).then((response) => {
             if (response.status === 401) {
@@ -185,7 +193,10 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         const response = await fetchFunction(state.dataset.draftDiscardUrl, {
             method: "POST",
             credentials: "same-origin",
-            headers: { "X-CSRFToken": csrfToken(documentObject) },
+            headers: {
+                "X-CSRFToken": csrfToken(documentObject),
+                "X-Admin-Draft-Next": nextPath(windowObject),
+            },
         });
         if (response.status === 401) {
             reauthenticate();
