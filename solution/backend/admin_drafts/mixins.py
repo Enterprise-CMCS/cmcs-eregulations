@@ -9,6 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.http import HttpResponseRedirect
 from django.urls import reverse
+from django.urls.exceptions import NoReverseMatch
 from django.utils.http import urlencode
 
 from .auth import admin_login_path
@@ -61,9 +62,19 @@ class DraftableAdminMixin:
     def _restore_inline_formsets(cls, inline_admin_formsets, payload):
         inline_payload = payload.get("inlines", {})
         for inline_admin_formset in inline_admin_formsets:
-            rows = inline_payload.get(inline_admin_formset.formset.prefix, [])
-            for child_form, row in zip(inline_admin_formset.formset.forms, rows):
-                cls._restore_form(child_form, row)
+            formset = inline_admin_formset.formset
+            rows = inline_payload.get(formset.prefix, [])
+            if len(rows) > formset.absolute_max:
+                raise PermissionDenied("The draft contains too many inline forms.")
+            initial_count = formset.initial_form_count()
+            if formset.max_num >= 0 and initial_count <= formset.max_num and len(rows) > formset.max_num:
+                raise PermissionDenied("The draft contains more inline forms than this Admin form allows.")
+            if len(rows) > len(formset.forms):
+                formset.extra = max(formset.extra, len(rows) - initial_count)
+                formset.__dict__.pop("forms", None)
+                formset.__dict__.pop("management_form", None)
+            for child_form, row in zip(formset.forms, rows):
+                cls._restore_form(child_form, {"fields": row})
 
     def _get_or_create_draft(self, request, obj, form, inline_admin_formsets):
         if not AdminDraftConfiguration.get_solo().drafts_enabled:
@@ -212,6 +223,12 @@ class DraftableAdminMixin:
         return response
 
     def _draft_context(self, request, draft):
+        try:
+            discard_redirect_url = reverse(
+                f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
+            )
+        except NoReverseMatch:
+            discard_redirect_url = reverse("admin:index")
         return {
             "admin_draft": draft,
             "admin_draft_id": str(draft.pk),
@@ -220,8 +237,6 @@ class DraftableAdminMixin:
             "admin_draft_save_url": reverse("admin_drafts:save", args=[draft.pk]),
             "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
             "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
-            "admin_draft_discard_redirect_url": reverse(
-                f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
-            ),
+            "admin_draft_discard_redirect_url": discard_redirect_url,
             "admin_draft_login_url": admin_login_path(request),
         }
