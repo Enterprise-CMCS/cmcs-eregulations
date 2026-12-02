@@ -1,0 +1,97 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createAdminDraftTracker } from "./adminDrafts";
+
+function createPage() {
+    document.body.innerHTML = `
+        <div
+            id="admin-draft-state"
+            data-draft-revision="0"
+            data-draft-save-url="/admin/drafts/1/save/"
+            data-draft-discard-url="/admin/drafts/1/discard/"
+            data-discard-redirect-url="/admin/"
+        ></div>
+        <form method="post">
+            <input name="title" value="Draft title">
+            <input name="enabled" type="checkbox" checked>
+            <input name="rows-TOTAL_FORMS" value="1">
+            <input name="rows-INITIAL_FORMS" value="0">
+            <input name="rows-0-name" value="Inline value">
+            <button type="submit" name="_save">Save</button>
+        </form>
+        <button id="admin-draft-discard" type="button">Discard draft</button>
+    `;
+}
+
+describe("admin draft tracker", () => {
+    beforeEach(() => {
+        createPage();
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        document.body.innerHTML = "";
+    });
+
+    it("serializes form values and saves only the draft after debounce", async () => {
+        const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ draft_revision: 1 }) });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        document.querySelector("input[name='title']").dispatchEvent(new Event("input", { bubbles: true }));
+
+        vi.advanceTimersByTime(750);
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(1));
+
+        const request = fetchFunction.mock.calls[0][1];
+        const payload = JSON.parse(request.body).payload;
+        expect(payload.fields).toEqual({ title: "Draft title", enabled: true });
+        expect(payload.inlines.rows[0]).toEqual({ name: "Inline value" });
+        expect(tracker.formPayload().fields.title).toBe("Draft title");
+        tracker.destroy();
+    });
+
+    it("waits for a successful draft save before following an internal link", async () => {
+        const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ draft_revision: 1 }) });
+        const link = document.createElement("a");
+        link.href = "http://localhost/admin/next/";
+        link.textContent = "Next";
+        document.body.append(link);
+        const assign = vi.fn();
+        const windowObject = {
+            clearTimeout: window.clearTimeout,
+            confirm: window.confirm,
+            location: {
+                href: "http://localhost/admin/current/",
+                origin: "http://localhost",
+                pathname: "/admin/current/",
+                search: "",
+                assign,
+            },
+            setTimeout: window.setTimeout,
+            addEventListener: window.addEventListener,
+            removeEventListener: window.removeEventListener,
+        };
+        const tracker = createAdminDraftTracker({ fetchFunction, windowObject });
+        document.querySelector("input[name='title']").dispatchEvent(new Event("input", { bubbles: true }));
+
+        const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+        link.dispatchEvent(click);
+        expect(click.defaultPrevented).toBe(true);
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("http://localhost/admin/next/"));
+        expect(fetchFunction).toHaveBeenCalledTimes(1);
+        tracker.destroy();
+    });
+
+    it("attempts a keepalive save when the document becomes hidden", async () => {
+        const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ draft_revision: 1 }) });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        document.querySelector("input[name='title']").dispatchEvent(new Event("input", { bubbles: true }));
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(1));
+        expect(fetchFunction.mock.calls[0][1].keepalive).toBe(true);
+        tracker.destroy();
+    });
+});

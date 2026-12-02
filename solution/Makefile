@@ -3,7 +3,7 @@ help: ## Show this help.
 	@egrep '^[a-zA-Z_\.%-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 regulations: ## Build regulations assets
-regulations: ui/regulations/node_modules static-assets/regulations/css/main.css ui/regulations/eregs-component-lib/node_modules static-assets/regulations/js/eregs-main.iife.js ui/regulations/eregs-vite/node_modules build-spa
+regulations: ui/regulations/node_modules static-assets/regulations/css/main.css ui/regulations/eregs-component-lib/node_modules static-assets/regulations/js/eregs-main.iife.js static-assets/regulations/js/admin-drafts.js ui/regulations/eregs-vite/node_modules build-spa
 
 install-npm: ## Install npm dependencies
 install-npm: ui/regulations/node_modules ui/regulations/eregs-vite/node_modules ui/regulations/eregs-component-lib/node_modules
@@ -29,6 +29,10 @@ static-assets/regulations/css/main.css: ui/regulations/css/**/*.scss
 static-assets/regulations/js/eregs-main.iife.js: ui/regulations/eregs-component-lib/src/main.js ui/regulations/eregs-component-lib/src/components/*.vue
 	cd ui/regulations/eregs-component-lib; \
 		npm run build;
+
+static-assets/regulations/js/admin-drafts.js: ui/regulations/utilities/adminDrafts.js ui/regulations/eregs-component-lib/vite.config.mjs
+	cd ui/regulations/eregs-component-lib; \
+		npm run build:admin-drafts;
 
 .PHONY: build-spa
 build-spa: ## Build vite assets

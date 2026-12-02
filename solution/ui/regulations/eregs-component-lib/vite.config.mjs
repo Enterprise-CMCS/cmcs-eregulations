@@ -20,6 +20,13 @@ const config = {
         fileName: (format) => `eregs-main.${format}.js`,
         outDir: "../../../static-assets/regulations/bundles",
     },
+    adminDrafts: {
+        entry: path.resolve(__dirname, "../utilities/adminDrafts.js"),
+        name: "adminDrafts",
+        formats: ["iife"],
+        fileName: () => "admin-drafts.js",
+        outDir: "../../../static-assets/regulations/js",
+    },
 };
 
 const currentConfig = config[process.env.LIB_NAME];

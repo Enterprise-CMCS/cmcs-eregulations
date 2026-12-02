@@ -1,0 +1,212 @@
+const EXCLUDED_FIELDS = new Set([
+    "csrfmiddlewaretoken",
+    "_admin_draft_id",
+    "_save",
+    "_continue",
+    "_addanother",
+    "_saveasnew",
+]);
+
+const SAVE_DELAY_MS = 750;
+
+function csrfToken(documentObject) {
+    const cookie = documentObject.cookie
+        .split(";")
+        .map((item) => item.trim())
+        .find((item) => item.startsWith("csrftoken="));
+    return cookie ? decodeURIComponent(cookie.slice("csrftoken=".length)) : "";
+}
+
+function addValue(target, name, value) {
+    if (target[name] === undefined) {
+        target[name] = value;
+    } else if (Array.isArray(target[name])) {
+        target[name].push(value);
+    } else {
+        target[name] = [target[name], value];
+    }
+}
+
+function formPayload(form) {
+    const fields = {};
+    const manyToMany = {};
+    const inlines = {};
+    const inlinePrefixes = [...form.querySelectorAll("input[name$='-TOTAL_FORMS']")]
+        .map((input) => input.name.slice(0, -"-TOTAL_FORMS".length));
+    const multipleFields = new Set(
+        [...form.querySelectorAll("select[multiple][name]")].map((select) => select.name),
+    );
+
+    const inlineMatch = (name) => {
+        const prefix = inlinePrefixes.find((candidate) => name.startsWith(`${candidate}-`));
+        if (!prefix) return null;
+        const match = name.match(new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d+)-(.+)$`));
+        return match ? { prefix, index: Number(match[1]), field: match[2] } : null;
+    };
+
+    for (const [name, rawValue] of new FormData(form).entries()) {
+        if (EXCLUDED_FIELDS.has(name) || name.endsWith("-TOTAL_FORMS") || name.endsWith("-INITIAL_FORMS")
+            || name.endsWith("-MIN_NUM_FORMS") || name.endsWith("-MAX_NUM_FORMS")) continue;
+        if (rawValue instanceof File) continue;
+
+        const value = rawValue;
+        const inline = inlineMatch(name);
+        if (inline) {
+            inlines[inline.prefix] ??= [];
+            inlines[inline.prefix][inline.index] ??= {};
+            addValue(inlines[inline.prefix][inline.index], inline.field, value);
+        } else if (multipleFields.has(name)) {
+            addValue(manyToMany, name, value);
+        } else {
+            addValue(fields, name, value);
+        }
+    }
+
+    form.querySelectorAll("input[type='checkbox'][name]").forEach((input) => {
+        if (!EXCLUDED_FIELDS.has(input.name) && !inlineMatch(input.name)) {
+            fields[input.name] = input.checked;
+        }
+    });
+
+    return {
+        fields,
+        ...(Object.keys(manyToMany).length ? { many_to_many: manyToMany } : {}),
+        ...(Object.keys(inlines).length ? { inlines } : {}),
+    };
+}
+
+export function createAdminDraftTracker({ documentObject = document, windowObject = window, fetchFunction = fetch } = {}) {
+    const state = documentObject.querySelector("#admin-draft-state");
+    const form = documentObject.querySelector("form[method='post']");
+    if (!state || !form) return null;
+
+    let dirty = false;
+    let saving = null;
+    let saveTimer = null;
+
+    const setStatus = (status) => {
+        state.dataset.draftStatus = status;
+    };
+
+    const reauthenticate = () => {
+        const next = `${windowObject.location.pathname}${windowObject.location.search}`;
+        const loginUrl = state.dataset.loginUrl || "/login/";
+        const separator = loginUrl.includes("?") ? "&" : "?";
+        windowObject.location.assign(`${loginUrl}${separator}next=${encodeURIComponent(next)}`);
+    };
+
+    const save = ({ keepalive = false } = {}) => {
+        if (saving) return saving;
+        if (!dirty && !keepalive) return Promise.resolve(true);
+
+        setStatus("saving");
+        const body = JSON.stringify({
+            expected_revision: Number(state.dataset.draftRevision),
+            payload: formPayload(form),
+        });
+        saving = fetchFunction(state.dataset.draftSaveUrl, {
+            method: "POST",
+            credentials: "same-origin",
+            keepalive,
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfToken(documentObject),
+            },
+            body,
+        }).then(async (response) => {
+            if (response.status === 401) {
+                reauthenticate();
+                throw new Error("Admin session expired.");
+            }
+            if (!response.ok) throw new Error(`Draft save failed: ${response.status}`);
+            const result = await response.json();
+            state.dataset.draftRevision = String(result.draft_revision);
+            dirty = false;
+            setStatus("saved");
+            return true;
+        }).catch((error) => {
+            setStatus("save-failed");
+            throw error;
+        }).finally(() => {
+            saving = null;
+        });
+        return saving;
+    };
+
+    const scheduleSave = () => {
+        dirty = true;
+        setStatus("unsaved");
+        windowObject.clearTimeout(saveTimer);
+        saveTimer = windowObject.setTimeout(() => {
+            save().catch(() => undefined);
+        }, SAVE_DELAY_MS);
+    };
+
+    const flush = () => save().catch(() => false);
+
+    const discard = async () => {
+        if (!windowObject.confirm("Discard this draft? This cannot be undone.")) return;
+        windowObject.clearTimeout(saveTimer);
+        const response = await fetchFunction(state.dataset.draftDiscardUrl, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-CSRFToken": csrfToken(documentObject) },
+        });
+        if (response.status === 401) {
+            reauthenticate();
+            return;
+        }
+        if (!response.ok) {
+            setStatus("discard-failed");
+            return;
+        }
+        windowObject.location.assign(state.dataset.discardRedirectUrl || "/admin/");
+    };
+
+    const handleClick = (event) => {
+        const link = event.target.closest?.("a[href]");
+        if (!link || link.target || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        if (!dirty && !saving) return;
+        const url = new URL(link.href, windowObject.location.href);
+        if (url.origin !== windowObject.location.origin) return;
+        event.preventDefault();
+        flush().then((saved) => {
+            if (saved) windowObject.location.assign(url.href);
+        });
+    };
+
+    const unloadFlush = () => {
+        if (dirty || saving) save({ keepalive: true }).catch(() => undefined);
+    };
+    const handleVisibilityChange = () => {
+        if (documentObject.visibilityState === "hidden") unloadFlush();
+    };
+
+    form.addEventListener("input", scheduleSave);
+    form.addEventListener("change", scheduleSave);
+    const discardButton = documentObject.querySelector("#admin-draft-discard");
+    discardButton?.addEventListener("click", discard);
+    documentObject.addEventListener("click", handleClick);
+    documentObject.addEventListener("visibilitychange", handleVisibilityChange);
+    windowObject.addEventListener("pagehide", unloadFlush);
+    windowObject.addEventListener("beforeunload", unloadFlush);
+
+    const destroy = () => {
+        windowObject.clearTimeout(saveTimer);
+        form.removeEventListener("input", scheduleSave);
+        form.removeEventListener("change", scheduleSave);
+        discardButton?.removeEventListener("click", discard);
+        documentObject.removeEventListener("click", handleClick);
+        documentObject.removeEventListener("visibilitychange", handleVisibilityChange);
+        windowObject.removeEventListener("pagehide", unloadFlush);
+        windowObject.removeEventListener("beforeunload", unloadFlush);
+    };
+
+    return { destroy, discard, flush, formPayload: () => formPayload(form), scheduleSave };
+}
+
+if (typeof document !== "undefined") {
+    createAdminDraftTracker();
+}
