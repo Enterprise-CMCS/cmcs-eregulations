@@ -3,13 +3,12 @@
 {% block extrahead %}
     <style>
     form#oidc_logout {
-        display: inline-flex;
-        align-items: baseline;
-        vertical-align: baseline;
+        display: inline;
         margin: 0;
         padding: 0;
         border: none;
         background: none;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.25);
     }
 
     /* Style the submit button to look like a link */
@@ -18,10 +17,7 @@
       border: none;
       padding: 0;
       font: inherit;
-      line-height: inherit;
-      vertical-align: baseline;
       background: none;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.25);
     }
     </style>
 {% endblock %}
@@ -30,7 +26,6 @@
   <div id="user-tools">
     {% if user.is_active and user.is_staff %}
       <a href="{% url 'homepage' %}">View site</a> /
-      <a href="{% url 'admin:admin_drafts_admindraft_changelist' %}">Drafts</a> /
       <form
         id="oidc_logout"
         method="post"
