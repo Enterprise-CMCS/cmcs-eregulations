@@ -3,6 +3,7 @@ from django.db.models import CharField, Prefetch, Value
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Concat
 
+from admin_drafts.mixins import DraftableAdminMixin
 from common.admin import CustomAdminMixin
 from resources.models import (
     AbstractCitation,
@@ -15,7 +16,7 @@ from resources.models import (
 
 
 @admin.register(AbstractCitation)
-class AbstractCitationAdmin(CustomAdminMixin, admin.ModelAdmin):
+class AbstractCitationAdmin(DraftableAdminMixin, CustomAdminMixin, admin.ModelAdmin):
     list_display = ["title", "part", "child_id"]
     search_fields = ["title", "part", "child_id"]
 

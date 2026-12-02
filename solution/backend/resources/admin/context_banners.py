@@ -1,11 +1,12 @@
 from django.contrib import admin
 
+from admin_drafts.mixins import DraftableAdminMixin
 from common.admin import CustomAdminMixin
 from resources.models import AbstractCitation, SectionContextBanner
 
 
 @admin.register(SectionContextBanner)
-class SectionContextBannerAdmin(CustomAdminMixin, admin.ModelAdmin):
+class SectionContextBannerAdmin(DraftableAdminMixin, CustomAdminMixin, admin.ModelAdmin):
     admin_priority = 60
     list_display = ("get_title", "get_part", "get_section", "is_active")
     list_filter = ("citation__title", "citation__part", "is_active")
