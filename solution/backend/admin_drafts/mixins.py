@@ -103,6 +103,7 @@ class DraftableAdminMixin:
                 "admin_draft_detail_url": reverse("admin_drafts:detail", args=[draft.pk]),
                 "admin_draft_save_url": reverse("admin_drafts:save", args=[draft.pk]),
                 "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
+                "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
                 "admin_draft_discard_redirect_url": reverse(
                     f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
                 ),

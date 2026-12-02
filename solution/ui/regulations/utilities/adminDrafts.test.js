@@ -9,6 +9,7 @@ function createPage() {
             data-draft-revision="0"
             data-draft-save-url="/admin/drafts/1/save/"
             data-draft-discard-url="/admin/drafts/1/discard/"
+            data-draft-attachment-url="/admin/drafts/1/attachment/"
             data-discard-redirect-url="/admin/"
         ></div>
         <form method="post">
@@ -17,6 +18,7 @@ function createPage() {
             <input name="rows-TOTAL_FORMS" value="1">
             <input name="rows-INITIAL_FORMS" value="0">
             <input name="rows-0-name" value="Inline value">
+            <input name="file_upload" type="file">
             <button type="submit" name="_save">Save</button>
         </form>
         <button id="admin-draft-discard" type="button">Discard draft</button>
@@ -92,6 +94,23 @@ describe("admin draft tracker", () => {
 
         await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(1));
         expect(fetchFunction.mock.calls[0][1].keepalive).toBe(true);
+        tracker.destroy();
+    });
+
+    it("uploads a selected file to the draft attachment endpoint immediately", async () => {
+        const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        const file = new File(["draft file"], "draft.txt", { type: "text/plain" });
+        const fileInput = document.querySelector("input[name='file_upload']");
+        Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(1));
+        const [url, options] = fetchFunction.mock.calls[0];
+        expect(url).toBe("/admin/drafts/1/attachment/");
+        expect(options.body.get("field_name")).toBe("file_upload");
+        expect(options.body.get("file").name).toBe("draft.txt");
         tracker.destroy();
     });
 });

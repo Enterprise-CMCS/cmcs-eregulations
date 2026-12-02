@@ -83,6 +83,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     let dirty = false;
     let saving = null;
     let saveTimer = null;
+    let attachmentUpload = null;
 
     const setStatus = (status) => {
         state.dataset.draftStatus = status;
@@ -100,20 +101,24 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         if (!dirty && !keepalive) return Promise.resolve(true);
 
         setStatus("saving");
-        const body = JSON.stringify({
-            expected_revision: Number(state.dataset.draftRevision),
-            payload: formPayload(form),
-        });
-        saving = fetchFunction(state.dataset.draftSaveUrl, {
-            method: "POST",
-            credentials: "same-origin",
-            keepalive,
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRFToken": csrfToken(documentObject),
-            },
-            body,
-        }).then(async (response) => {
+        const saveRequest = async () => {
+            if (attachmentUpload) await attachmentUpload;
+            const body = JSON.stringify({
+                expected_revision: Number(state.dataset.draftRevision),
+                payload: formPayload(form),
+            });
+            return fetchFunction(state.dataset.draftSaveUrl, {
+                method: "POST",
+                credentials: "same-origin",
+                keepalive,
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": csrfToken(documentObject),
+                },
+                body,
+            });
+        };
+        saving = saveRequest().then(async (response) => {
             if (response.status === 401) {
                 reauthenticate();
                 throw new Error("Admin session expired.");
@@ -131,6 +136,36 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
             saving = null;
         });
         return saving;
+    };
+
+    const uploadAttachment = (fileInput) => {
+        const file = fileInput.files?.[0];
+        if (!file) return Promise.resolve(true);
+        const body = new FormData();
+        body.append("file", file);
+        body.append("field_name", fileInput.name);
+        setStatus("uploading");
+        attachmentUpload = fetchFunction(state.dataset.draftAttachmentUrl, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-CSRFToken": csrfToken(documentObject) },
+            body,
+        }).then((response) => {
+            if (response.status === 401) {
+                reauthenticate();
+                throw new Error("Admin session expired.");
+            }
+            if (!response.ok) throw new Error(`Draft attachment upload failed: ${response.status}`);
+            dirty = true;
+            setStatus("unsaved");
+            return true;
+        }).catch((error) => {
+            setStatus("save-failed");
+            throw error;
+        }).finally(() => {
+            attachmentUpload = null;
+        });
+        return attachmentUpload;
     };
 
     const scheduleSave = () => {
@@ -188,6 +223,9 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     form.addEventListener("change", scheduleSave);
     const discardButton = documentObject.querySelector("#admin-draft-discard");
     discardButton?.addEventListener("click", discard);
+    const fileInput = form.querySelector("input[type='file'][name]");
+    const handleFileChange = () => uploadAttachment(fileInput).catch(() => undefined);
+    fileInput?.addEventListener("change", handleFileChange);
     documentObject.addEventListener("click", handleClick);
     documentObject.addEventListener("visibilitychange", handleVisibilityChange);
     windowObject.addEventListener("pagehide", unloadFlush);
@@ -198,6 +236,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         form.removeEventListener("input", scheduleSave);
         form.removeEventListener("change", scheduleSave);
         discardButton?.removeEventListener("click", discard);
+        fileInput?.removeEventListener("change", handleFileChange);
         documentObject.removeEventListener("click", handleClick);
         documentObject.removeEventListener("visibilitychange", handleVisibilityChange);
         windowObject.removeEventListener("pagehide", unloadFlush);

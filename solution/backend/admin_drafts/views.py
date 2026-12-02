@@ -10,6 +10,7 @@ from .services import (
     DraftStateError,
     can_manage_draft,
     discard_draft,
+    save_attachment,
     save_draft,
 )
 
@@ -111,3 +112,36 @@ def draft_discard(request, draft_id):
     except DraftStateError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
     return JsonResponse(_draft_data(discarded))
+
+
+@require_POST
+def draft_attachment(request, draft_id):
+    if not _authenticated_staff(request):
+        return _unauthorized_response()
+    try:
+        draft = AdminDraft.objects.get(pk=draft_id)
+    except AdminDraft.DoesNotExist:
+        return JsonResponse({"detail": "Draft not found."}, status=404)
+    if not can_manage_draft(request.user, draft):
+        return JsonResponse({"detail": "You do not have access to this draft."}, status=403)
+    uploaded_file = request.FILES.get("file")
+    if uploaded_file is None:
+        return JsonResponse({"detail": "An attachment is required."}, status=400)
+    try:
+        attachment = save_attachment(
+            draft,
+            request.user,
+            uploaded_file,
+            field_name=request.POST.get("field_name", ""),
+        )
+    except DraftAccessError as exc:
+        return JsonResponse({"detail": str(exc)}, status=403)
+    except DraftStateError as exc:
+        return JsonResponse({"detail": str(exc)}, status=400)
+    return JsonResponse({
+        "field_name": attachment.field_name,
+        "original_filename": attachment.original_filename,
+        "content_type": attachment.content_type,
+        "size": attachment.size,
+        "sha256": attachment.sha256,
+    })

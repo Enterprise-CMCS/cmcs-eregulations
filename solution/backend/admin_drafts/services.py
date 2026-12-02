@@ -2,12 +2,13 @@
 
 from copy import deepcopy
 from datetime import timedelta
+from hashlib import sha256
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 
-from .models import AdminDraft, AdminDraftConfiguration
+from .models import AdminDraft, AdminDraftAttachment, AdminDraftConfiguration
 from .serialization import payload_revision
 
 
@@ -118,6 +119,41 @@ def save_draft(draft, user, payload, *, expected_revision=None, label=None, now=
         draft.label = label
     draft.save(update_fields=("payload", "draft_revision", "last_saved_by", "expires_at", "label", "updated_at"))
     return draft
+
+
+@transaction.atomic
+def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
+    """Store the one draft attachment without creating an S3 or model object."""
+
+    draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
+    if not can_manage_draft(user, draft):
+        raise DraftAccessError("You do not have access to this draft.")
+    if draft.status != AdminDraft.STATUS_ACTIVE:
+        raise DraftStateError("Only active drafts can receive attachments.")
+    if not field_name:
+        raise DraftStateError("An attachment field name is required.")
+
+    max_size = AdminDraftConfiguration.get_solo().max_attachment_size_mb * 1024 * 1024
+    if uploaded_file.size > max_size:
+        raise DraftStateError(f"The attachment exceeds the {max_size // (1024 * 1024)} MB limit.")
+    content = b"".join(uploaded_file.chunks())
+    if len(content) > max_size:
+        raise DraftStateError(f"The attachment exceeds the {max_size // (1024 * 1024)} MB limit.")
+
+    now = now or timezone.now()
+    attachment, _ = AdminDraftAttachment.objects.update_or_create(
+        draft=draft,
+        defaults={
+            "field_name": field_name,
+            "original_filename": uploaded_file.name,
+            "content_type": uploaded_file.content_type or "",
+            "size": len(content),
+            "sha256": sha256(content).hexdigest(),
+            "content_bytes": content,
+            "updated_at": now,
+        },
+    )
+    return attachment
 
 
 @transaction.atomic
