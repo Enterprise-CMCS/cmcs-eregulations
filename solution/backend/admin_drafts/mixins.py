@@ -79,6 +79,8 @@ class DraftableAdminMixin:
     def _get_or_create_draft(self, request, obj, form, inline_admin_formsets):
         if not AdminDraftConfiguration.get_solo().drafts_enabled:
             return None
+        if request.GET.get("view_current") == "1":
+            return None
 
         draft = self._get_requested_draft(request)
         if draft is not None:
@@ -154,10 +156,10 @@ class DraftableAdminMixin:
     def _current_admin_url(self, obj):
         if obj is None:
             return reverse(f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_add")
-        return reverse(
+        return f"{reverse(
             f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_change",
             args=[obj.pk],
-        )
+        )}?view_current=1"
 
     def _conflict_response(self, request, draft, fields):
         messages.error(

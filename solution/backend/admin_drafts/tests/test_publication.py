@@ -83,3 +83,26 @@ def test_canonical_change_conflict_blocks_publication_and_preserves_newer_value(
     assert "conflict=1" in response["Location"]
     assert configuration.retention_days == 300
     assert draft.status == AdminDraft.STATUS_ACTIVE
+
+
+@pytest.mark.django_db
+def test_current_version_link_bypasses_draft_restoration():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    first_request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/change/")
+    first_request.user = user
+    draft = model_admin.change_view(first_request, str(configuration.pk)).context_data["admin_draft"]
+    draft.payload = {"fields": {"drafts_enabled": False, "retention_days": 12, "max_attachment_size_mb": 10}}
+    draft.save(update_fields=("payload",))
+    configuration.retention_days = 300
+    configuration.save()
+
+    request = RequestFactory().get(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?view_current=1"
+    )
+    request.user = user
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    assert "admin_draft" not in response.context_data
+    assert response.context_data["adminform"].form.initial["retention_days"] == 300
