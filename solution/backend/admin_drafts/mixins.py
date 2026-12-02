@@ -9,7 +9,6 @@ from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.http import HttpResponseRedirect
 from django.urls import reverse
-from django.urls.exceptions import NoReverseMatch
 from django.utils.http import urlencode
 
 from .auth import admin_login_path
@@ -223,12 +222,6 @@ class DraftableAdminMixin:
         return response
 
     def _draft_context(self, request, draft):
-        try:
-            discard_redirect_url = reverse(
-                f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
-            )
-        except NoReverseMatch:
-            discard_redirect_url = reverse("admin:index")
         return {
             "admin_draft": draft,
             "admin_draft_id": str(draft.pk),
@@ -237,6 +230,5 @@ class DraftableAdminMixin:
             "admin_draft_save_url": reverse("admin_drafts:save", args=[draft.pk]),
             "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
             "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
-            "admin_draft_discard_redirect_url": discard_redirect_url,
             "admin_draft_login_url": admin_login_path(request),
         }

@@ -10,7 +10,6 @@ function createPage() {
             data-draft-save-url="/admin/drafts/1/save/"
             data-draft-discard-url="/admin/drafts/1/discard/"
             data-draft-attachment-url="/admin/drafts/1/attachment/"
-            data-discard-redirect-url="/admin/"
         ></div>
         <form id="publiclink_form" method="post">
             <input name="title" value="Draft title">
@@ -117,6 +116,33 @@ describe("admin draft tracker", () => {
         expect(url).toBe("/admin/drafts/1/attachment/");
         expect(options.body.get("field_name")).toBe("file_upload");
         expect(options.body.get("file").name).toBe("draft.txt");
+        tracker.destroy();
+    });
+
+    it("reloads the current form as canonical content after discarding", async () => {
+        const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+        const assign = vi.fn();
+        const windowObject = {
+            clearTimeout: window.clearTimeout,
+            confirm: () => true,
+            location: {
+                href: "http://localhost/admin/resources/publiclink/add/?draft=1&foo=bar",
+                origin: "http://localhost",
+                pathname: "/admin/resources/publiclink/add/",
+                search: "?draft=1&foo=bar",
+                assign,
+            },
+            setTimeout: window.setTimeout,
+            addEventListener: window.addEventListener,
+            removeEventListener: window.removeEventListener,
+        };
+        const tracker = createAdminDraftTracker({ fetchFunction, windowObject });
+
+        document.querySelector("#admin-draft-discard").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+        await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(
+            "/admin/resources/publiclink/add/?foo=bar&view_current=1",
+        ));
         tracker.destroy();
     });
 });

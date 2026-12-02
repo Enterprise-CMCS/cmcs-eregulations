@@ -200,6 +200,13 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
 
     const flush = () => save().catch(() => false);
 
+    const discardedFormUrl = () => {
+        const url = new URL(windowObject.location.href);
+        url.searchParams.delete("draft");
+        url.searchParams.set("view_current", "1");
+        return `${url.pathname}${url.search}${url.hash}`;
+    };
+
     const discard = async () => {
         if (!windowObject.confirm("Discard this draft? This cannot be undone.")) return;
         windowObject.clearTimeout(saveTimer);
@@ -219,7 +226,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
             setStatus("discard-failed");
             return;
         }
-        windowObject.location.assign(state.dataset.discardRedirectUrl || "/admin/");
+        windowObject.location.assign(discardedFormUrl());
     };
 
     const handleClick = (event) => {
