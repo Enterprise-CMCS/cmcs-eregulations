@@ -53,3 +53,21 @@ def test_attachment_endpoint_rejects_files_over_configured_limit(owner, draft):
 
     assert response.status_code == 400
     assert not AdminDraftAttachment.objects.filter(draft=draft).exists()
+
+
+@pytest.mark.django_db
+def test_attachment_endpoint_rejects_upload_when_drafts_are_disabled(owner, draft):
+    config = AdminDraftConfiguration.get_solo()
+    config.drafts_enabled = False
+    config.save()
+    client = Client()
+    client.force_login(owner)
+    uploaded = SimpleUploadedFile("draft.txt", b"draft content", content_type="text/plain")
+
+    response = client.post(
+        reverse("admin_drafts:attachment", args=[draft.pk]),
+        {"file": uploaded, "field_name": "file_upload"},
+    )
+
+    assert response.status_code == 400
+    assert not AdminDraftAttachment.objects.filter(draft=draft).exists()

@@ -24,6 +24,11 @@ class DraftRevisionConflict(DraftStateError):
     """Raised when a stale browser revision attempts to overwrite a draft."""
 
 
+def _ensure_drafts_enabled():
+    if not AdminDraftConfiguration.get_solo().drafts_enabled:
+        raise DraftStateError("Admin drafts are disabled.")
+
+
 def _content_type_for(target):
     if isinstance(target, ContentType):
         return target
@@ -74,6 +79,7 @@ def create_draft(owner, content_type, *, target=None, label="", payload=None, ba
 
     if not owner.is_authenticated:
         raise DraftAccessError("An authenticated owner is required.")
+    _ensure_drafts_enabled()
     if payload is None:
         payload = {}
     if base_snapshot is None:
@@ -108,6 +114,7 @@ def create_draft(owner, content_type, *, target=None, label="", payload=None, ba
 def save_draft(draft, user, payload, *, expected_revision=None, label=None, now=None):
     """Persist draft state only and increment its optimistic revision."""
 
+    _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
     if not can_edit_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
@@ -133,6 +140,7 @@ def save_draft(draft, user, payload, *, expected_revision=None, label=None, now=
 def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
     """Store the one draft attachment without creating an S3 or model object."""
 
+    _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
     if not can_discard_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
@@ -168,6 +176,7 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
 def publish_draft(draft, user, *, target=None, now=None):
     """Mark a successfully published draft and remove staged attachment bytes."""
 
+    _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
     if not can_edit_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
@@ -242,6 +251,7 @@ def discard_draft(draft, user, *, now=None):
 def recover_draft(draft, superuser, *, now=None):
     """Clone an active draft into a new draft owned by a superuser."""
 
+    _ensure_drafts_enabled()
     draft = AdminDraft.objects.get(pk=draft.pk)
     if not superuser.is_authenticated or not superuser.is_superuser:
         raise DraftAccessError("Only superusers can recover another user’s draft.")

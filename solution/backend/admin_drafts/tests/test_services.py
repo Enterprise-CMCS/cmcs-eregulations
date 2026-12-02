@@ -5,10 +5,11 @@ from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
-from admin_drafts.models import AdminDraft, AdminDraftAttachment
+from admin_drafts.models import AdminDraft, AdminDraftAttachment, AdminDraftConfiguration
 from admin_drafts.services import (
     DraftAccessError,
     DraftRevisionConflict,
+    DraftStateError,
     create_draft,
     discard_draft,
     recover_draft,
@@ -80,6 +81,22 @@ def test_superuser_must_recover_before_editing_another_users_draft(users, conten
 
     with pytest.raises(DraftAccessError):
         save_draft(draft, superuser, {"fields": {"title": "Changed"}})
+
+
+@pytest.mark.django_db
+def test_disabled_configuration_blocks_new_draft_and_persistence_operations(users, content_type):
+    owner, _, superuser = users
+    draft, _ = create_draft(owner, content_type)
+    config = AdminDraftConfiguration.get_solo()
+    config.drafts_enabled = False
+    config.save()
+
+    with pytest.raises(DraftStateError, match="disabled"):
+        create_draft(owner, content_type)
+    with pytest.raises(DraftStateError, match="disabled"):
+        save_draft(draft, owner, {})
+    with pytest.raises(DraftStateError, match="disabled"):
+        recover_draft(draft, superuser)
 
 
 @pytest.mark.django_db

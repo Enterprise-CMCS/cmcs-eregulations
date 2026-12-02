@@ -6,7 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.test import Client
 from django.urls import reverse
 
-from admin_drafts.models import AdminDraft
+from admin_drafts.models import AdminDraft, AdminDraftConfiguration
 from admin_drafts.services import create_draft
 
 
@@ -85,6 +85,29 @@ def test_draft_save_returns_conflict_without_overwriting(users, draft):
     assert response.status_code == 409
     draft.refresh_from_db()
     assert draft.payload == {"fields": {"title": "Updated"}}
+
+
+@pytest.mark.django_db
+def test_disabled_configuration_blocks_draft_save_and_recovery(users, draft):
+    config = AdminDraftConfiguration.get_solo()
+    config.drafts_enabled = False
+    config.save()
+    client = Client()
+    _login(client, users[0])
+    body = {"expected_revision": 0, "payload": {"fields": {"title": "Blocked"}}}
+
+    save_response = client.post(
+        reverse("admin_drafts:save", args=[draft.pk]),
+        data=json.dumps(body),
+        content_type="application/json",
+    )
+    client.force_login(users[2])
+    recover_response = client.post(reverse("admin_drafts:recover", args=[draft.pk]))
+
+    assert save_response.status_code == 400
+    assert recover_response.status_code == 400
+    draft.refresh_from_db()
+    assert draft.payload == {"fields": {"title": "Draft"}}
 
 
 @pytest.mark.django_db
