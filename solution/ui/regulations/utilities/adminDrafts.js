@@ -97,6 +97,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                 "discard-failed": "Draft discard failed",
                 "save-failed": "Draft save failed",
                 saved: "Draft saved",
+                "not-saved": "Draft not saved",
                 saving: "Saving draft…",
                 unsaved: "Unsaved draft changes",
                 uploading: "Saving draft attachment…",
@@ -104,7 +105,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         }
     };
 
-    setStatus("saved");
+    setStatus(state.dataset.draftPending === "true" ? "not-saved" : "saved");
 
     const applyDraftResult = (result) => {
         state.dataset.draftId = result.id;
@@ -113,6 +114,8 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         state.dataset.draftSaveUrl = result.save_url;
         state.dataset.draftDiscardUrl = result.discard_url;
         state.dataset.draftAttachmentUrl = result.attachment_url;
+        state.dataset.draftPending = "false";
+        if (discardButton) discardButton.style.display = "";
         delete state.dataset.draftCreateUrl;
         delete state.dataset.draftBaseToken;
     };

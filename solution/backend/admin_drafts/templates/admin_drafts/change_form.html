@@ -21,12 +21,16 @@
 {% endblock %}
 
 {% block object-tools %}
-    {% if admin_draft and not is_popup %}
-        <ul class="object-tools">
-            <li><span id="admin-draft-status" role="status" aria-live="polite">Draft saved</span></li>
-            <li><a href="#" id="admin-draft-discard">Discard draft</a></li>
-            {% if change %}{% change_form_object_tools %}{% endif %}
-        </ul>
+    {% if not is_popup %}
+        {% if admin_draft or admin_draft_pending %}
+            <ul class="object-tools">
+                <li><span id="admin-draft-status" role="status" aria-live="polite">{% if admin_draft %}Draft saved{% else %}Draft not saved{% endif %}</span></li>
+                <li><a href="#" id="admin-draft-discard"{% if admin_draft_pending %} style="display: none;"{% endif %}>Discard draft</a></li>
+                {% if change %}{% change_form_object_tools %}{% endif %}
+            </ul>
+        {% else %}
+            {{ block.super }}
+        {% endif %}
     {% else %}
         {{ block.super }}
     {% endif %}
@@ -45,6 +49,7 @@
         <div
             id="admin-draft-state"
             data-draft-id="{{ admin_draft_id|default:'' }}"
+            data-draft-pending="{{ admin_draft_pending|yesno:'true,false' }}"
             data-draft-revision="{{ admin_draft_revision|default:'0' }}"
             data-draft-detail-url="{{ admin_draft_detail_url|default:'' }}"
             data-draft-save-url="{{ admin_draft_save_url|default:'' }}"
