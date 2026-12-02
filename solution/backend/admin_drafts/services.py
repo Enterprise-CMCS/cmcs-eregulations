@@ -4,7 +4,6 @@ from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
 
-from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 
@@ -29,12 +28,6 @@ def _ensure_drafts_enabled():
         raise DraftStateError("Admin drafts are disabled.")
 
 
-def _content_type_for(target):
-    if isinstance(target, ContentType):
-        return target
-    return ContentType.objects.get_for_model(target, for_concrete_model=False)
-
-
 def _target_object_id(target):
     return str(target.pk) if target is not None else None
 
@@ -46,22 +39,6 @@ def _expiry_time(now=None):
 
 def can_manage_draft(user, draft):
     return bool(user and user.is_authenticated and (user.is_superuser or draft.owner_id == user.pk))
-
-
-def get_active_draft(owner, target=None, content_type=None):
-    """Return the owner’s active draft for an existing object, if present."""
-
-    if not owner.is_authenticated:
-        raise DraftAccessError("An authenticated owner is required.")
-    content_type = content_type or _content_type_for(target)
-    target_object_id = _target_object_id(target)
-    if target_object_id is None:
-        return None
-    return AdminDraft.objects.filter(
-        owner=owner,
-        content_type=content_type,
-        target_object_id=target_object_id,
-    ).first()
 
 
 @transaction.atomic
@@ -159,8 +136,8 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
 
 
 @transaction.atomic
-def publish_draft(draft, user, *, target=None, now=None):
-    """Mark a successfully published draft and remove staged attachment bytes."""
+def publish_draft(draft, user, *, target=None):
+    """Delete a successfully published draft and staged attachment bytes."""
 
     _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
@@ -198,7 +175,7 @@ def expire_drafts(*, now=None, batch_size=100):
 
 
 @transaction.atomic
-def discard_draft(draft, user, *, now=None):
+def discard_draft(draft, user):
     """Delete a draft while leaving every canonical object untouched."""
 
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
