@@ -28,6 +28,9 @@ const handlers = [
     http.get("**/test/n/a/parsers/ecfr/results/title/42", () => {
         return HttpResponse.json(noEndCondition);
     }),
+    http.get("**/test/snapshot/parsers/ecfr/results/title/42", () => {
+        return HttpResponse.json(titleFourtyTwoSuccess);
+    }),
     http.get("*/title/42/part/431/section/10/history", () => {
         return HttpResponse.json(history);
     }),

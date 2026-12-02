@@ -37,7 +37,7 @@ import {
     truncateQueryForDisplay,
 } from "utilities/utils.js";
 
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 
 import internalDocsFixture from "cypress/fixtures/42.431.internal.json";
 import formattedInternalDocsFixture from "cypress/fixtures/42.431.internal-formatted";
@@ -668,6 +668,16 @@ describe("Utilities.js", () => {
     });
 
     describe("parseError", () => {
+        let consoleInfoSpy;
+
+        beforeEach(() => {
+            consoleInfoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+            consoleInfoSpy.mockRestore();
+        });
+
         it("should return an error object with a message from err.message when err.errors is not present", () => {
             const err = { message: "Something went wrong!" };
             const parsedError = parseError(err);
@@ -761,10 +771,8 @@ describe("Utilities.js", () => {
 
         it("should log the error to the console", () => {
             const err = { message: "Test error" };
-            const consoleLogSpy = vi.spyOn(console, "info");
             parseError(err);
-            expect(consoleLogSpy).toHaveBeenCalledWith(err);
-            consoleLogSpy.mockRestore();
+            expect(consoleInfoSpy).toHaveBeenCalledWith(err);
         });
     });
 

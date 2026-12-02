@@ -1,6 +1,6 @@
 import { resolve } from "path";
 
-const r = (p) => resolve(__dirname, p);
+const r = (p) => resolve(import.meta.dirname, p);
 
 export default {
     "@": r("src"),

@@ -1,6 +1,6 @@
 import flushPromises from "flush-promises";
 import { mount } from "@vue/test-utils";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 import { createVuetify } from "vuetify";
 import * as components from "vuetify/components";
@@ -31,6 +31,7 @@ describe("Statute Table Selector", () => {
             const wrapper = mount(StatuteSelector, {
                 global: {
                     plugins: [vuetify],
+                    provide: { router: { push: vi.fn() } },
                     stubs: { RouterLink: true },
                 },
                 props: {
@@ -57,6 +58,7 @@ describe("Statute Table Selector", () => {
             const wrapper = mount(StatuteSelector, {
                 global: {
                     plugins: [vuetify],
+                    provide: { router: { push: vi.fn() } },
                     stubs: { RouterLink: true },
                 },
                 props: {

@@ -31,5 +31,6 @@ describe("LastParserSuccessDate", () => {
             },
         });
         expect(wrapper.html()).toMatchSnapshot();
+        await flushPromises();
     });
 });
