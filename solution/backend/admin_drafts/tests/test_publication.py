@@ -1,0 +1,85 @@
+import pytest
+from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.contrib.sessions.middleware import SessionMiddleware
+from django.test import RequestFactory
+
+from admin_drafts.mixins import DraftableAdminMixin
+from admin_drafts.models import AdminDraft, AdminDraftConfiguration
+
+
+class DraftConfigurationAdmin(DraftableAdminMixin, admin.ModelAdmin):
+    fields = ("drafts_enabled", "retention_days", "max_attachment_size_mb")
+
+
+def _request(path, user, data=None):
+    request = RequestFactory().post(path, data or {})
+    request.user = user
+    request._dont_enforce_csrf_checks = True
+    SessionMiddleware(lambda _: None).process_request(request)
+    request.session.save()
+    request._messages = FallbackStorage(request)
+    return request
+
+
+@pytest.mark.django_db
+def test_explicit_admin_save_publishes_draft():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    get_request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/change/")
+    get_request.user = user
+    draft = model_admin.change_view(get_request, str(configuration.pk)).context_data["admin_draft"]
+
+    request = _request(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}",
+        user,
+        {
+            "drafts_enabled": "on",
+            "retention_days": "120",
+            "max_attachment_size_mb": "10",
+            "_save": "Save",
+            "_admin_draft_id": str(draft.pk),
+        },
+    )
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    configuration.refresh_from_db()
+    draft.refresh_from_db()
+    assert response.status_code in {301, 302, 303, 307, 308}
+    assert configuration.retention_days == 120
+    assert draft.status == AdminDraft.STATUS_PUBLISHED
+
+
+@pytest.mark.django_db
+def test_canonical_change_conflict_blocks_publication_and_preserves_newer_value():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    get_request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/change/")
+    get_request.user = user
+    draft = model_admin.change_view(get_request, str(configuration.pk)).context_data["admin_draft"]
+
+    configuration.retention_days = 300
+    configuration.save()
+    request = _request(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}",
+        user,
+        {
+            "drafts_enabled": "on",
+            "retention_days": "120",
+            "max_attachment_size_mb": "10",
+            "_save": "Save",
+            "_admin_draft_id": str(draft.pk),
+        },
+    )
+
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    configuration.refresh_from_db()
+    draft.refresh_from_db()
+    assert response.status_code == 302
+    assert "conflict=1" in response["Location"]
+    assert configuration.retention_days == 300
+    assert draft.status == AdminDraft.STATUS_ACTIVE

@@ -1,12 +1,17 @@
+from copy import copy
 from uuid import UUID
 
+from django.contrib import messages
+from django.contrib.admin.utils import flatten_fieldsets, unquote
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
+from django.http import HttpResponseRedirect
 from django.urls import reverse
+from django.utils.http import urlencode
 
 from .models import AdminDraft, AdminDraftConfiguration
-from .serialization import serialize_form_payload
-from .services import can_manage_draft, create_draft
+from .serialization import payload_diff_paths, serialize_form_payload
+from .services import can_manage_draft, create_draft, publish_draft
 
 
 class DraftableAdminMixin:
@@ -78,8 +83,88 @@ class DraftableAdminMixin:
         )
         return draft
 
+    def _snapshot_request(self, request):
+        snapshot_request = copy(request)
+        snapshot_request.method = "GET"
+        snapshot_request.GET = request.GET.copy()
+        return snapshot_request
+
+    def _canonical_payload(self, request, obj):
+        snapshot_request = self._snapshot_request(request)
+        fieldsets = self.get_fieldsets(snapshot_request, obj)
+        model_form = self.get_form(
+            snapshot_request,
+            obj,
+            change=obj is not None,
+            fields=flatten_fieldsets(fieldsets),
+        )
+        form = model_form(instance=obj) if obj is not None else model_form()
+        formsets, inline_instances = self._create_formsets(snapshot_request, obj, obj is not None)
+        inline_admin_formsets = self.get_inline_formsets(snapshot_request, formsets, inline_instances, obj)
+        return serialize_form_payload(form, [item.formset for item in inline_admin_formsets])
+
+    def _submitted_payload(self, request, obj):
+        fieldsets = self.get_fieldsets(request, obj)
+        model_form = self.get_form(
+            request,
+            obj,
+            change=obj is not None,
+            fields=flatten_fieldsets(fieldsets),
+        )
+        form = model_form(request.POST, request.FILES, instance=obj)
+        formsets, _ = self._create_formsets(request, obj, obj is not None)
+        return serialize_form_payload(form, formsets)
+
+    def _conflict_fields(self, draft, current_payload, submitted_payload):
+        canonical_changes = payload_diff_paths(draft.base_snapshot, current_payload)
+        submitted_changes = payload_diff_paths(draft.base_snapshot, submitted_payload)
+        return sorted(canonical_changes & submitted_changes)
+
+    def _current_admin_url(self, obj):
+        if obj is None:
+            return reverse(f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_add")
+        return reverse(
+            f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_change",
+            args=[obj.pk],
+        )
+
+    def _conflict_response(self, request, draft, fields):
+        messages.error(
+            request,
+            "Draft conflicts detected in: " + ", ".join(fields) + ". Review the current version before saving.",
+        )
+        query = urlencode({"draft": str(draft.pk), "conflict": "1"})
+        return HttpResponseRedirect(f"{request.path}?{query}")
+
+    def save_model(self, request, obj, form, change, *args, **kwargs):
+        super().save_model(request, obj, form, change, *args, **kwargs)
+        request._admin_draft_saved_object = obj
+
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        draft = None
+        obj = None
+        if request.method == "POST":
+            draft = self._get_requested_draft(request)
+            if draft is not None:
+                obj = self.get_object(request, unquote(object_id)) if object_id is not None else None
+                self._validate_draft_target(draft, obj)
+                if obj is not None:
+                    conflicts = self._conflict_fields(
+                        draft,
+                        self._canonical_payload(request, obj),
+                        self._submitted_payload(request, obj),
+                    )
+                    if conflicts:
+                        return self._conflict_response(request, draft, conflicts)
+
         response = super().changeform_view(request, object_id, form_url, extra_context)
+        if request.method == "POST" and draft is not None:
+            saved_object = getattr(request, "_admin_draft_saved_object", None)
+            if response.status_code in {301, 302, 303, 307, 308} and saved_object is not None:
+                publish_draft(draft, request.user, target=saved_object)
+            if hasattr(response, "context_data"):
+                response.context_data.update(self._draft_context(draft))
+            return response
         if request.method != "GET" or not hasattr(response, "context_data"):
             return response
 
@@ -95,18 +180,26 @@ class DraftableAdminMixin:
 
         self._restore_form(context["adminform"].form, draft.payload)
         self._restore_inline_formsets(context.get("inline_admin_formsets", ()), draft.payload)
-        context.update(
-            {
-                "admin_draft": draft,
-                "admin_draft_id": str(draft.pk),
-                "admin_draft_revision": draft.draft_revision,
-                "admin_draft_detail_url": reverse("admin_drafts:detail", args=[draft.pk]),
-                "admin_draft_save_url": reverse("admin_drafts:save", args=[draft.pk]),
-                "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
-                "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
-                "admin_draft_discard_redirect_url": reverse(
-                    f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
-                ),
-            }
-        )
+        context.update(self._draft_context(draft))
+        if request.GET.get("conflict") == "1" and context.get("original") is not None:
+            context["admin_draft_conflicts"] = self._conflict_fields(
+                draft,
+                self._canonical_payload(request, context["original"]),
+                draft.payload,
+            )
+            context["admin_draft_current_url"] = self._current_admin_url(context["original"])
         return response
+
+    def _draft_context(self, draft):
+        return {
+            "admin_draft": draft,
+            "admin_draft_id": str(draft.pk),
+            "admin_draft_revision": draft.draft_revision,
+            "admin_draft_detail_url": reverse("admin_drafts:detail", args=[draft.pk]),
+            "admin_draft_save_url": reverse("admin_drafts:save", args=[draft.pk]),
+            "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
+            "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
+            "admin_draft_discard_redirect_url": reverse(
+                f"admin:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
+            ),
+        }

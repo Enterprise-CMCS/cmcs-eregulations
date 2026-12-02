@@ -157,6 +157,30 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
 
 
 @transaction.atomic
+def publish_draft(draft, user, *, target=None, now=None):
+    """Mark a successfully published draft and remove staged attachment bytes."""
+
+    draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
+    if not can_manage_draft(user, draft):
+        raise DraftAccessError("You do not have access to this draft.")
+    if draft.status != AdminDraft.STATUS_ACTIVE:
+        raise DraftStateError("Only active drafts can be published.")
+
+    now = now or timezone.now()
+    if target is not None:
+        draft.target_object_id = str(target.pk)
+    draft.status = AdminDraft.STATUS_PUBLISHED
+    draft.published_by = user
+    draft.published_at = now
+    draft.expires_at = None
+    draft.save(update_fields=("target_object_id", "status", "published_by", "published_at", "expires_at", "updated_at"))
+    attachment = getattr(draft, "attachment", None)
+    if attachment is not None:
+        attachment.delete()
+    return draft
+
+
+@transaction.atomic
 def discard_draft(draft, user, *, now=None):
     """Discard draft content while leaving every canonical object untouched."""
 
@@ -167,7 +191,9 @@ def discard_draft(draft, user, *, now=None):
         raise DraftStateError("This draft can no longer be discarded.")
 
     now = now or timezone.now()
-    draft.attachment.delete()
+    attachment = getattr(draft, "attachment", None)
+    if attachment is not None:
+        attachment.delete()
     draft.payload = {}
     draft.status = AdminDraft.STATUS_DISCARDED
     draft.discarded_at = now

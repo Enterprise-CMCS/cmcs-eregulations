@@ -103,3 +103,23 @@ def payload_revision(payload):
 
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def payload_diff_paths(first, second, prefix=""):
+    """Return stable field paths whose JSON values differ."""
+
+    if isinstance(first, Mapping) and isinstance(second, Mapping):
+        paths = set()
+        for key in set(first) | set(second):
+            path = f"{prefix}.{key}" if prefix else str(key)
+            paths.update(payload_diff_paths(first.get(key), second.get(key), path))
+        return paths
+    if isinstance(first, list) and isinstance(second, list):
+        paths = set()
+        for index in range(max(len(first), len(second))):
+            path = f"{prefix}.{index}" if prefix else str(index)
+            first_value = first[index] if index < len(first) else None
+            second_value = second[index] if index < len(second) else None
+            paths.update(payload_diff_paths(first_value, second_value, path))
+        return paths
+    return set() if first == second else {prefix or "value"}

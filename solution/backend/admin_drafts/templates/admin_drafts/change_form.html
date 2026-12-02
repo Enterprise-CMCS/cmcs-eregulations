@@ -4,6 +4,13 @@
 {% block form_top %}
     {{ block.super }}
     {% if admin_draft %}
+        {% if admin_draft_conflicts %}
+            <div class="errornote" id="admin-draft-conflicts">
+                <strong>Draft conflicts require review:</strong>
+                {{ admin_draft_conflicts|join:", " }}.
+                <a href="{{ admin_draft_current_url }}" target="_blank" rel="noopener">View current version</a>
+            </div>
+        {% endif %}
         <div
             id="admin-draft-state"
             data-draft-id="{{ admin_draft_id }}"
