@@ -189,6 +189,33 @@ def publish_draft(draft, user, *, target=None, now=None):
 
 
 @transaction.atomic
+def expire_drafts(*, now=None, batch_size=100):
+    """Expire due active drafts in bounded, idempotent batches."""
+
+    now = now or timezone.now()
+    total = 0
+    while True:
+        draft_ids = list(
+            AdminDraft.objects.filter(
+                status=AdminDraft.STATUS_ACTIVE,
+                expires_at__isnull=False,
+                expires_at__lte=now,
+            ).values_list("pk", flat=True)[:batch_size]
+        )
+        if not draft_ids:
+            return total
+
+        AdminDraftAttachment.objects.filter(draft_id__in=draft_ids).delete()
+        total += AdminDraft.objects.filter(pk__in=draft_ids).update(
+            status=AdminDraft.STATUS_EXPIRED,
+            payload={},
+            base_snapshot={},
+            expires_at=None,
+            updated_at=now,
+        )
+
+
+@transaction.atomic
 def discard_draft(draft, user, *, now=None):
     """Discard draft content while leaving every canonical object untouched."""
 
