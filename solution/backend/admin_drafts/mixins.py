@@ -14,7 +14,7 @@ from django.utils.http import urlencode
 from .auth import admin_login_path
 from .models import AdminDraft, AdminDraftConfiguration
 from .serialization import payload_diff_paths, serialize_form_payload
-from .services import can_manage_draft, create_draft, publish_draft
+from .services import can_edit_draft, create_draft, publish_draft
 
 
 class DraftableAdminMixin:
@@ -36,7 +36,7 @@ class DraftableAdminMixin:
             draft = AdminDraft.objects.get(pk=UUID(draft_id))
         except (AdminDraft.DoesNotExist, ValueError):
             raise PermissionDenied("The requested draft does not exist.")
-        if not can_manage_draft(request.user, draft):
+        if not can_edit_draft(request.user, draft):
             raise PermissionDenied("You do not have access to the requested draft.")
         return draft
 

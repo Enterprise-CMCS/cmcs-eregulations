@@ -74,6 +74,15 @@ def test_non_owner_cannot_save_or_discard_draft(users, content_type):
 
 
 @pytest.mark.django_db
+def test_superuser_must_recover_before_editing_another_users_draft(users, content_type):
+    owner, _, superuser = users
+    draft, _ = create_draft(owner, content_type)
+
+    with pytest.raises(DraftAccessError):
+        save_draft(draft, superuser, {"fields": {"title": "Changed"}})
+
+
+@pytest.mark.django_db
 def test_discard_clears_payload_and_attachment(users, content_type):
     owner, _, _ = users
     draft, _ = create_draft(owner, content_type, payload={"fields": {"title": "Draft"}})

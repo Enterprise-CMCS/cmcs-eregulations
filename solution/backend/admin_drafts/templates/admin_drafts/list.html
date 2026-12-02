@@ -24,7 +24,13 @@
                         <td>{{ draft.updated_at }}</td>
                         {% if user.is_superuser %}<td>{{ draft.owner }}</td>{% endif %}
                         <td>
-                            {% if draft.resume_url %}<a href="{{ draft.resume_url }}">Resume</a>{% endif %}
+                            {% if draft.can_resume and draft.resume_url %}<a href="{{ draft.resume_url }}">Resume</a>{% endif %}
+                            {% if draft.can_recover %}
+                                <form method="post" action="{{ draft.recover_url }}" style="display: inline;">
+                                    {% csrf_token %}
+                                    <button type="submit">Recover</button>
+                                </form>
+                            {% endif %}
                             <form method="post" action="{% url 'admin_drafts:discard' draft.id %}" style="display: inline;">
                                 {% csrf_token %}
                                 <button type="submit">Discard</button>

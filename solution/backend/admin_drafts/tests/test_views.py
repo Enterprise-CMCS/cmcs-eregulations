@@ -100,6 +100,19 @@ def test_other_user_cannot_retrieve_or_discard_draft(users, draft):
 
 
 @pytest.mark.django_db
+def test_superuser_can_recover_draft_by_cloning_it(users, draft):
+    client = Client()
+    _login(client, users[2])
+
+    response = client.post(reverse("admin_drafts:recover", args=[draft.pk]))
+
+    assert response.status_code == 201
+    recovered = AdminDraft.objects.get(pk=response.json()["id"])
+    assert recovered.owner_id == users[2].pk
+    assert recovered.recovered_from_id == draft.pk
+
+
+@pytest.mark.django_db
 def test_unauthenticated_draft_requests_return_json_401(draft):
     client = Client()
 

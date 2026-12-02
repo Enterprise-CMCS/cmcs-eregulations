@@ -2,7 +2,7 @@ import json
 
 from django.contrib import admin
 from django.http import JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import urlencode
 from django.views.decorators.http import require_GET, require_POST
@@ -13,8 +13,10 @@ from .services import (
     DraftAccessError,
     DraftRevisionConflict,
     DraftStateError,
+    can_edit_draft,
     can_manage_draft,
     discard_draft,
+    recover_draft,
     save_attachment,
     save_draft,
 )
@@ -62,10 +64,13 @@ def _resume_url(draft):
     return f"{reverse(name, args=args)}?{urlencode({'draft': str(draft.pk)})}"
 
 
-def _html_draft_data(draft):
+def _html_draft_data(draft, user):
     data = _draft_data(draft)
     data["owner"] = draft.owner.get_username()
     data["resume_url"] = _resume_url(draft)
+    data["can_resume"] = draft.owner_id == user.pk
+    data["can_recover"] = bool(user.is_superuser and draft.owner_id != user.pk)
+    data["recover_url"] = reverse("admin_drafts:recover", args=[draft.pk])
     return data
 
 
@@ -78,7 +83,7 @@ def draft_list(request):
     if not request.user.is_superuser:
         drafts = drafts.filter(owner=request.user)
     if "text/html" in request.headers.get("Accept", ""):
-        return render(request, "admin_drafts/list.html", {"drafts": [_html_draft_data(draft) for draft in drafts]})
+        return render(request, "admin_drafts/list.html", {"drafts": [_html_draft_data(draft, request.user) for draft in drafts]})
     return JsonResponse({"drafts": [_draft_data(draft) for draft in drafts]})
 
 
@@ -96,6 +101,27 @@ def draft_detail(request, draft_id):
 
 
 @require_POST
+def draft_recover(request, draft_id):
+    if not _authenticated_staff(request):
+        return _unauthorized_response(request)
+    try:
+        draft = AdminDraft.objects.get(pk=draft_id)
+    except AdminDraft.DoesNotExist:
+        return JsonResponse({"detail": "Draft not found."}, status=404)
+    if not request.user.is_superuser:
+        return JsonResponse({"detail": "Only superusers can recover drafts."}, status=403)
+    try:
+        recovered = recover_draft(draft, request.user)
+    except DraftAccessError as exc:
+        return JsonResponse({"detail": str(exc)}, status=403)
+    except DraftStateError as exc:
+        return JsonResponse({"detail": str(exc)}, status=400)
+    if "text/html" in request.headers.get("Accept", ""):
+        return redirect(_resume_url(recovered) or reverse("admin_drafts:list"))
+    return JsonResponse(_draft_data(recovered), status=201)
+
+
+@require_POST
 def draft_save(request, draft_id):
     if not _authenticated_staff(request):
         return _unauthorized_response(request)
@@ -103,7 +129,7 @@ def draft_save(request, draft_id):
         draft = AdminDraft.objects.get(pk=draft_id)
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
-    if not can_manage_draft(request.user, draft):
+    if not can_edit_draft(request.user, draft):
         return JsonResponse({"detail": "You do not have access to this draft."}, status=403)
     try:
         data = json.loads(request.body)
@@ -155,7 +181,7 @@ def draft_attachment(request, draft_id):
         draft = AdminDraft.objects.get(pk=draft_id)
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
-    if not can_manage_draft(request.user, draft):
+    if not can_edit_draft(request.user, draft):
         return JsonResponse({"detail": "You do not have access to this draft."}, status=403)
     uploaded_file = request.FILES.get("file")
     if uploaded_file is None:

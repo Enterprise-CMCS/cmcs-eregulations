@@ -43,6 +43,14 @@ def can_manage_draft(user, draft):
     return bool(user and user.is_authenticated and (user.is_superuser or draft.owner_id == user.pk))
 
 
+def can_edit_draft(user, draft):
+    return bool(user and user.is_authenticated and draft.owner_id == user.pk)
+
+
+def can_discard_draft(user, draft):
+    return bool(user and user.is_authenticated and (user.is_superuser or draft.owner_id == user.pk))
+
+
 def get_active_draft(owner, target=None, content_type=None):
     """Return the owner’s active draft for an existing object, if present."""
 
@@ -101,7 +109,7 @@ def save_draft(draft, user, payload, *, expected_revision=None, label=None, now=
     """Persist draft state only and increment its optimistic revision."""
 
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
-    if not can_manage_draft(user, draft):
+    if not can_edit_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
     if draft.status != AdminDraft.STATUS_ACTIVE:
         raise DraftStateError("Only active drafts can be saved.")
@@ -126,7 +134,7 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
     """Store the one draft attachment without creating an S3 or model object."""
 
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
-    if not can_manage_draft(user, draft):
+    if not can_discard_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
     if draft.status != AdminDraft.STATUS_ACTIVE:
         raise DraftStateError("Only active drafts can receive attachments.")
@@ -161,7 +169,7 @@ def publish_draft(draft, user, *, target=None, now=None):
     """Mark a successfully published draft and remove staged attachment bytes."""
 
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
-    if not can_manage_draft(user, draft):
+    if not can_edit_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
     if draft.status != AdminDraft.STATUS_ACTIVE:
         raise DraftStateError("Only active drafts can be published.")
