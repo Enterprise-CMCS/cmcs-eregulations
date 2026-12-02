@@ -100,6 +100,13 @@ class AdminDraft(models.Model):
 
     class Meta:
         ordering = ("-updated_at",)
+        constraints = (
+            models.UniqueConstraint(
+                fields=("owner", "content_type", "target_object_id"),
+                condition=models.Q(status="active", target_object_id__isnull=False),
+                name="admin_draft_one_active_existing",
+            ),
+        )
         indexes = (
             models.Index(fields=("owner", "status", "updated_at")),
             models.Index(fields=("content_type", "target_object_id", "status")),
