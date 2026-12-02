@@ -1,15 +1,21 @@
 import json
 
+from django.contrib import admin
+from django.contrib.contenttypes.models import ContentType
+from django.core.signing import BadSignature, loads
 from django.http import JsonResponse
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from .auth import admin_reauthentication_url
+from .mixins import DraftableAdminMixin
 from .models import AdminDraft
 from .services import (
     DraftAccessError,
     DraftRevisionConflict,
     DraftStateError,
     can_manage_draft,
+    create_draft,
     discard_draft,
     save_attachment,
     save_draft,
@@ -44,6 +50,10 @@ def _draft_data(draft):
         "created_at": draft.created_at.isoformat(),
         "updated_at": draft.updated_at.isoformat(),
         "expires_at": draft.expires_at.isoformat() if draft.expires_at else None,
+        "detail_url": reverse("admin_drafts:detail", args=[draft.pk]),
+        "save_url": reverse("admin_drafts:save", args=[draft.pk]),
+        "discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
+        "attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
     }
 
 
@@ -56,6 +66,47 @@ def draft_list(request):
     if not request.user.is_superuser:
         drafts = drafts.filter(owner=request.user)
     return JsonResponse({"drafts": [_draft_data(draft) for draft in drafts]})
+
+
+@require_POST
+def draft_create(request):
+    if not _authenticated_staff(request):
+        return _unauthorized_response(request)
+    try:
+        data = json.loads(request.body)
+        metadata = loads(data["base_token"])
+    except (BadSignature, KeyError, TypeError, ValueError):
+        return JsonResponse({"detail": "Draft creation metadata is invalid."}, status=400)
+    if not isinstance(data, dict) or not isinstance(data.get("payload"), dict):
+        return JsonResponse({"detail": "Request must include an object payload."}, status=400)
+
+    try:
+        content_type = ContentType.objects.get(pk=metadata["content_type_id"])
+        model = content_type.model_class()
+        model_admin = admin.site._registry.get(model)
+        if not isinstance(model_admin, DraftableAdminMixin):
+            raise DraftAccessError("This Admin form does not support drafts.")
+        target_object_id = metadata.get("target_object_id")
+        target = model_admin.get_object(request, target_object_id) if target_object_id else None
+        if target_object_id and not model_admin.has_change_permission(request, target):
+            raise DraftAccessError("You do not have permission to draft this object.")
+        if not target_object_id and not model_admin.has_add_permission(request):
+            raise DraftAccessError("You do not have permission to draft this object.")
+        draft, created = create_draft(
+            request.user,
+            content_type,
+            target=target,
+            label=metadata["label"],
+            payload=data["payload"],
+            base_snapshot=metadata["base_snapshot"],
+        )
+    except (ContentType.DoesNotExist, KeyError, TypeError, ValueError) as exc:
+        return JsonResponse({"detail": str(exc)}, status=400)
+    except DraftAccessError as exc:
+        return JsonResponse({"detail": str(exc)}, status=403)
+    except DraftStateError as exc:
+        return JsonResponse({"detail": str(exc)}, status=400)
+    return JsonResponse(_draft_data(draft), status=201 if created else 200)
 
 
 @require_GET

@@ -1,10 +1,12 @@
 import pytest
 from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.core.signing import loads
 from django.test import RequestFactory
 
 from admin_drafts.mixins import DraftableAdminMixin
 from admin_drafts.models import AdminDraft, AdminDraftConfiguration
+from admin_drafts.services import create_draft
 
 
 class DraftConfigurationAdmin(DraftableAdminMixin, admin.ModelAdmin):
@@ -34,9 +36,9 @@ def test_mixin_creates_new_object_draft_and_exposes_metadata():
     response = model_admin.add_view(request)
 
     assert response.status_code == 200
-    assert response.context_data["admin_draft"].owner_id == user.pk
-    assert response.context_data["admin_draft"].target_object_id is None
-    assert response.context_data["admin_draft_id"]
+    assert response.context_data["admin_draft_pending"] is True
+    assert response.context_data["admin_draft_base_token"]
+    assert not AdminDraft.objects.filter(owner=user).exists()
 
 
 @pytest.mark.django_db
@@ -50,7 +52,15 @@ def test_mixin_restores_existing_draft_values_without_saving_canonical_object():
     request.user = user
 
     first_response = model_admin.change_view(request, str(configuration.pk))
-    draft = first_response.context_data["admin_draft"]
+    metadata = loads(first_response.context_data["admin_draft_base_token"])
+    draft, _ = create_draft(
+        user,
+        model_admin._draft_content_type(),
+        target=configuration,
+        payload=metadata["base_snapshot"],
+        base_snapshot=metadata["base_snapshot"],
+        label=metadata["label"],
+    )
     draft.payload = {"fields": {"drafts_enabled": False, "retention_days": 12, "max_attachment_size_mb": 10}}
     draft.save(update_fields=("payload",))
 
@@ -73,8 +83,15 @@ def test_mixin_reconstructs_new_inline_rows_from_resumed_draft():
     first_request = RequestFactory().get("/admin/auth/user/add/")
     first_request.user = user
     first_response = model_admin.add_view(first_request)
-    draft = first_response.context_data["admin_draft"]
-    inline_prefix = next(iter(draft.payload["inlines"]))
+    metadata = loads(first_response.context_data["admin_draft_base_token"])
+    inline_prefix = next(iter(metadata["base_snapshot"]["inlines"]))
+    draft, _ = create_draft(
+        user,
+        model_admin._draft_content_type(),
+        payload=metadata["base_snapshot"],
+        base_snapshot=metadata["base_snapshot"],
+        label=metadata["label"],
+    )
     draft.payload["inlines"][inline_prefix] = [
         {"label": "first"},
         {"label": "second"},

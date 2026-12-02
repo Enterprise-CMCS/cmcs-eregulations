@@ -34,7 +34,7 @@
 
 {% block form_top %}
     {{ block.super }}
-    {% if admin_draft %}
+    {% if admin_draft or admin_draft_pending %}
         {% if admin_draft_conflicts %}
             <div class="errornote" id="admin-draft-conflicts">
                 <strong>Draft conflicts require review:</strong>
@@ -44,15 +44,17 @@
         {% endif %}
         <div
             id="admin-draft-state"
-            data-draft-id="{{ admin_draft_id }}"
-            data-draft-revision="{{ admin_draft_revision }}"
-            data-draft-detail-url="{{ admin_draft_detail_url }}"
-            data-draft-save-url="{{ admin_draft_save_url }}"
-            data-draft-discard-url="{{ admin_draft_discard_url }}"
-            data-draft-attachment-url="{{ admin_draft_attachment_url }}"
+            data-draft-id="{{ admin_draft_id|default:'' }}"
+            data-draft-revision="{{ admin_draft_revision|default:'0' }}"
+            data-draft-detail-url="{{ admin_draft_detail_url|default:'' }}"
+            data-draft-save-url="{{ admin_draft_save_url|default:'' }}"
+            data-draft-discard-url="{{ admin_draft_discard_url|default:'' }}"
+            data-draft-attachment-url="{{ admin_draft_attachment_url|default:'' }}"
+            data-draft-create-url="{{ admin_draft_create_url|default:'' }}"
+            data-draft-base-token="{{ admin_draft_base_token|default:'' }}"
             data-login-url="{{ admin_draft_login_url }}"
         ></div>
-        <input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">
+        {% if admin_draft %}<input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">{% endif %}
     {% endif %}
 {% endblock %}
 

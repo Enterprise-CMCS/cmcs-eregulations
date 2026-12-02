@@ -106,6 +106,17 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
 
     setStatus("saved");
 
+    const applyDraftResult = (result) => {
+        state.dataset.draftId = result.id;
+        state.dataset.draftRevision = String(result.draft_revision);
+        state.dataset.draftDetailUrl = result.detail_url;
+        state.dataset.draftSaveUrl = result.save_url;
+        state.dataset.draftDiscardUrl = result.discard_url;
+        state.dataset.draftAttachmentUrl = result.attachment_url;
+        delete state.dataset.draftCreateUrl;
+        delete state.dataset.draftBaseToken;
+    };
+
     const reauthenticate = () => {
         const next = nextPath(windowObject);
         const loginUrl = state.dataset.loginUrl || "/login/";
@@ -113,17 +124,41 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         windowObject.location.assign(`${loginUrl}${separator}next=${encodeURIComponent(next)}`);
     };
 
-    const save = ({ keepalive = false } = {}) => {
+    const save = ({ keepalive = false, skipAttachment = false } = {}) => {
         if (saving) return saving;
         if (!dirty && !keepalive) return Promise.resolve(true);
 
         setStatus("saving");
         const saveRequest = async () => {
-            if (attachmentUpload) await attachmentUpload;
+            if (attachmentUpload && !skipAttachment) await attachmentUpload;
             const body = JSON.stringify({
                 expected_revision: Number(state.dataset.draftRevision),
                 payload: formPayload(form),
             });
+            if (!state.dataset.draftSaveUrl) {
+                const response = await fetchFunction(state.dataset.draftCreateUrl, {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRFToken": csrfToken(documentObject),
+                        "X-Admin-Draft-Next": nextPath(windowObject),
+                    },
+                    body: JSON.stringify({
+                        base_token: state.dataset.draftBaseToken,
+                        payload: formPayload(form),
+                    }),
+                });
+                if (response.status === 401) {
+                    reauthenticate();
+                    throw new Error("Admin session expired.");
+                }
+                if (!response.ok) throw new Error(`Draft creation failed: ${response.status}`);
+                applyDraftResult(await response.json());
+                dirty = false;
+                setStatus("saved");
+                return { draftCreated: true };
+            }
             return fetchFunction(state.dataset.draftSaveUrl, {
                 method: "POST",
                 credentials: "same-origin",
@@ -137,6 +172,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
             });
         };
         saving = saveRequest().then(async (response) => {
+            if (response?.draftCreated) return true;
             if (response.status === 401) {
                 reauthenticate();
                 throw new Error("Admin session expired.");
@@ -163,15 +199,21 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         body.append("file", file);
         body.append("field_name", fileInput.name);
         setStatus("uploading");
-        attachmentUpload = fetchFunction(state.dataset.draftAttachmentUrl, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-                "X-CSRFToken": csrfToken(documentObject),
-                "X-Admin-Draft-Next": nextPath(windowObject),
-            },
-            body,
-        }).then((response) => {
+        attachmentUpload = (async () => {
+            if (!state.dataset.draftAttachmentUrl) {
+                dirty = true;
+                await save({ skipAttachment: true });
+            }
+            return fetchFunction(state.dataset.draftAttachmentUrl, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "X-CSRFToken": csrfToken(documentObject),
+                    "X-Admin-Draft-Next": nextPath(windowObject),
+                },
+                body,
+            });
+        })().then((response) => {
             if (response.status === 401) {
                 reauthenticate();
                 throw new Error("Admin session expired.");

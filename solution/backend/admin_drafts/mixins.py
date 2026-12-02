@@ -7,6 +7,7 @@ from django.contrib.admin.utils import flatten_fieldsets, unquote
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import InMemoryUploadedFile
+from django.core.signing import dumps
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import urlencode
@@ -14,7 +15,7 @@ from django.utils.http import urlencode
 from .auth import admin_login_path
 from .models import AdminDraft, AdminDraftConfiguration
 from .serialization import payload_diff_paths, serialize_form_payload
-from .services import can_manage_draft, create_draft, publish_draft
+from .services import can_manage_draft, publish_draft
 
 
 class DraftableAdminMixin:
@@ -73,7 +74,7 @@ class DraftableAdminMixin:
             for child_form, row in zip(formset.forms, rows):
                 cls._restore_form(child_form, {"fields": row})
 
-    def _get_or_create_draft(self, request, obj, form, inline_admin_formsets):
+    def _get_draft(self, request, obj):
         if not AdminDraftConfiguration.get_solo().drafts_enabled:
             return None
         if request.GET.get("view_current") == "1":
@@ -84,17 +85,30 @@ class DraftableAdminMixin:
             self._validate_draft_target(draft, obj)
             return draft
 
+        if obj is None:
+            return None
+        return AdminDraft.objects.filter(
+            owner=request.user,
+            content_type=self._draft_content_type(),
+            target_object_id=str(obj.pk),
+        ).first()
+
+    def _pending_draft_context(self, request, obj, form, inline_admin_formsets):
         formsets = [inline_admin_formset.formset for inline_admin_formset in inline_admin_formsets]
-        payload = serialize_form_payload(form, formsets=formsets)
-        draft, _ = create_draft(
-            request.user,
-            self._draft_content_type(),
-            target=self._draft_target(obj),
-            label=str(obj) if obj is not None else f"New {self.model._meta.verbose_name}",
-            payload=payload,
-            base_snapshot=payload,
-        )
-        return draft
+        base_snapshot = serialize_form_payload(form, formsets=formsets)
+        target_object_id = str(obj.pk) if obj is not None and obj.pk is not None else None
+        label = str(obj) if obj is not None else f"New {self.model._meta.verbose_name}"
+        base_token = dumps({
+            "base_snapshot": base_snapshot,
+            "content_type_id": self._draft_content_type().pk,
+            "label": label,
+            "target_object_id": target_object_id,
+        })
+        return {
+            "admin_draft_pending": True,
+            "admin_draft_create_url": reverse("admin_drafts:create"),
+            "admin_draft_base_token": base_token,
+        }
 
     def _snapshot_request(self, request):
         snapshot_request = copy(request)
@@ -200,13 +214,18 @@ class DraftableAdminMixin:
             return response
 
         context = response.context_data
-        draft = self._get_or_create_draft(
+        draft = self._get_draft(
             request,
             context.get("original"),
-            context["adminform"].form,
-            context.get("inline_admin_formsets", ()),
         )
         if draft is None:
+            if request.GET.get("view_current") != "1":
+                context.update(self._pending_draft_context(
+                    request,
+                    context.get("original"),
+                    context["adminform"].form,
+                    context.get("inline_admin_formsets", ()),
+                ))
             return response
 
         self._restore_form(context["adminform"].form, draft.payload)

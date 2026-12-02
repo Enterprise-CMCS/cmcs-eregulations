@@ -3,10 +3,12 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.core.signing import loads
 from django.test import RequestFactory
 
 from admin_drafts.mixins import DraftableAdminMixin
 from admin_drafts.models import AdminDraft, AdminDraftConfiguration
+from admin_drafts.services import create_draft
 
 
 class DraftConfigurationAdmin(DraftableAdminMixin, admin.ModelAdmin):
@@ -23,14 +25,27 @@ def _request(path, user, data=None):
     return request
 
 
+def _create_existing_draft(model_admin, user, configuration):
+    request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/change/")
+    request.user = user
+    response = model_admin.change_view(request, str(configuration.pk))
+    metadata = loads(response.context_data["admin_draft_base_token"])
+    return create_draft(
+        user,
+        model_admin._draft_content_type(),
+        target=configuration,
+        payload=metadata["base_snapshot"],
+        base_snapshot=metadata["base_snapshot"],
+        label=metadata["label"],
+    )[0]
+
+
 @pytest.mark.django_db
 def test_explicit_admin_save_publishes_draft():
     user = get_user_model().objects.create_superuser(username="root")
     configuration = AdminDraftConfiguration.get_solo()
     model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
-    get_request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/change/")
-    get_request.user = user
-    draft = model_admin.change_view(get_request, str(configuration.pk)).context_data["admin_draft"]
+    draft = _create_existing_draft(model_admin, user, configuration)
 
     request = _request(
         f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}",
@@ -56,9 +71,7 @@ def test_canonical_change_conflict_blocks_publication_and_preserves_newer_value(
     user = get_user_model().objects.create_superuser(username="root")
     configuration = AdminDraftConfiguration.get_solo()
     model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
-    get_request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/change/")
-    get_request.user = user
-    draft = model_admin.change_view(get_request, str(configuration.pk)).context_data["admin_draft"]
+    draft = _create_existing_draft(model_admin, user, configuration)
 
     configuration.retention_days = 300
     configuration.save()
@@ -89,9 +102,7 @@ def test_current_version_link_bypasses_draft_restoration():
     user = get_user_model().objects.create_superuser(username="root")
     configuration = AdminDraftConfiguration.get_solo()
     model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
-    first_request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/change/")
-    first_request.user = user
-    draft = model_admin.change_view(first_request, str(configuration.pk)).context_data["admin_draft"]
+    draft = _create_existing_draft(model_admin, user, configuration)
     draft.payload = {"fields": {"drafts_enabled": False, "retention_days": 12, "max_attachment_size_mb": 10}}
     draft.save(update_fields=("payload",))
     configuration.retention_days = 300

@@ -3,11 +3,13 @@ import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.core.signing import dumps
 from django.test import Client
 from django.urls import reverse
 
 from admin_drafts.models import AdminDraft, AdminDraftConfiguration
 from admin_drafts.services import create_draft
+from resources.models import PublicLink
 
 
 @pytest.fixture
@@ -39,6 +41,29 @@ def test_draft_list_is_owner_scoped_for_staff_users(users, draft):
 
     assert response.status_code == 200
     assert [item["id"] for item in response.json()["drafts"]] == [str(draft.pk)]
+
+
+@pytest.mark.django_db
+def test_draft_create_endpoint_creates_first_draft_on_change():
+    user = get_user_model().objects.create_superuser(username="root")
+    token = dumps({
+        "base_snapshot": {"fields": {"title": ""}},
+        "content_type_id": ContentType.objects.get_for_model(PublicLink).pk,
+        "label": "New Public Link",
+        "target_object_id": None,
+    })
+    client = Client()
+    _login(client, user)
+
+    response = client.post(
+        reverse("admin_drafts:create"),
+        data=json.dumps({"base_token": token, "payload": {"fields": {"title": "Changed"}}}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 201
+    draft = AdminDraft.objects.get(pk=response.json()["id"])
+    assert draft.payload == {"fields": {"title": "Changed"}}
 
 
 @pytest.mark.django_db

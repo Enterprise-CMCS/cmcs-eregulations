@@ -57,6 +57,37 @@ describe("admin draft tracker", () => {
         tracker.destroy();
     });
 
+    it("creates a draft on the first changed-field save", async () => {
+        const state = document.querySelector("#admin-draft-state");
+        delete state.dataset.draftSaveUrl;
+        state.dataset.draftCreateUrl = "/admin/drafts/create/";
+        state.dataset.draftBaseToken = "signed-base-token";
+        const fetchFunction = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 201,
+            json: async () => ({
+                id: "created-draft",
+                draft_revision: 0,
+                detail_url: "/admin/drafts/created-draft/",
+                save_url: "/admin/drafts/created-draft/save/",
+                discard_url: "/admin/drafts/created-draft/discard/",
+                attachment_url: "/admin/drafts/created-draft/attachment/",
+            }),
+        });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        document.querySelector("input[name='title']").dispatchEvent(new Event("input", { bubbles: true }));
+
+        vi.advanceTimersByTime(750);
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(document.querySelector("#admin-draft-status").textContent).toBe("Draft saved"));
+
+        expect(fetchFunction.mock.calls[0][0]).toBe("/admin/drafts/create/");
+        expect(JSON.parse(fetchFunction.mock.calls[0][1].body).base_token).toBe("signed-base-token");
+        expect(state.dataset.draftId).toBe("created-draft");
+        expect(state.dataset.draftSaveUrl).toBe("/admin/drafts/created-draft/save/");
+        tracker.destroy();
+    });
+
     it("waits for a successful draft save before following an internal link", async () => {
         const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ draft_revision: 1 }) });
         const link = document.createElement("a");
