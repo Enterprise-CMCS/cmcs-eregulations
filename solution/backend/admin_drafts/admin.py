@@ -64,7 +64,7 @@ class AdminDraftAdmin(admin.ModelAdmin):
         return obj.label or str(obj.pk)
 
     def get_queryset(self, request):
-        queryset = super().get_queryset(request)
+        queryset = super().get_queryset(request).filter(status=AdminDraft.STATUS_ACTIVE)
         if not request.user.is_superuser:
             queryset = queryset.filter(owner=request.user)
         return queryset

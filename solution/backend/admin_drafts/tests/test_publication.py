@@ -46,10 +46,9 @@ def test_explicit_admin_save_publishes_draft():
     response = model_admin.change_view(request, str(configuration.pk))
 
     configuration.refresh_from_db()
-    draft.refresh_from_db()
     assert response.status_code in {301, 302, 303, 307, 308}
     assert configuration.retention_days == 120
-    assert draft.status == AdminDraft.STATUS_PUBLISHED
+    assert not AdminDraft.objects.filter(pk=draft.pk).exists()
 
 
 @pytest.mark.django_db

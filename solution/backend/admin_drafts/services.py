@@ -194,7 +194,8 @@ def publish_draft(draft, user, *, target=None, now=None):
     attachment = getattr(draft, "attachment", None)
     if attachment is not None:
         attachment.delete()
-    return draft
+    draft.delete()
+    return None
 
 
 @transaction.atomic
