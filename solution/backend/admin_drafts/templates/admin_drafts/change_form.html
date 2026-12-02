@@ -1,0 +1,16 @@
+{% extends "admin/change_form.html" %}
+
+{% block form_top %}
+    {{ block.super }}
+    {% if admin_draft %}
+        <div
+            id="admin-draft-state"
+            data-draft-id="{{ admin_draft_id }}"
+            data-draft-revision="{{ admin_draft_revision }}"
+            data-draft-detail-url="{{ admin_draft_detail_url }}"
+            data-draft-save-url="{{ admin_draft_save_url }}"
+            data-draft-discard-url="{{ admin_draft_discard_url }}"
+        ></div>
+        <input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">
+    {% endif %}
+{% endblock %}
