@@ -116,3 +116,20 @@ def test_current_version_link_bypasses_draft_restoration():
 
     assert "admin_draft" not in response.context_data
     assert response.context_data["adminform"].form.initial["retention_days"] == 300
+    assert response.context_data["admin_view_current"] is True
+    assert response.context_data["admin_view_current_edit_url"].endswith(f"?draft={draft.pk}")
+    assert all(field.disabled for field in response.context_data["adminform"].form.fields.values())
+    response.render()
+    content = response.content.decode()
+    assert "You're viewing the currently saved version" in content
+    assert f'?draft={draft.pk}' in content
+
+    post_request = _request(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?view_current=1",
+        user,
+        {"retention_days": "120", "_save": "Save"},
+    )
+    post_response = model_admin.change_view(post_request, str(configuration.pk))
+    configuration.refresh_from_db()
+    assert post_response.status_code == 405
+    assert configuration.retention_days == 300

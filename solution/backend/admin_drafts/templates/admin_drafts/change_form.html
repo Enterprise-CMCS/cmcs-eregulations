@@ -44,6 +44,14 @@
 
 {% block form_top %}
     {{ block.super }}
+    {% if admin_view_current %}
+        <ul class="messagelist">
+            <li class="info">
+                You're viewing the currently saved version of this {{ admin_view_current_object_type }}.
+                <a href="{{ admin_view_current_edit_url }}">Click here to edit.</a>
+            </li>
+        </ul>
+    {% endif %}
     {% if admin_draft or admin_draft_pending %}
         {% if admin_draft_conflicts %}
             <div class="errornote" id="admin-draft-conflicts">
@@ -71,5 +79,14 @@
 
 {% block admin_change_form_document_ready %}
     {{ block.super }}
+    {% if admin_view_current %}
+        <script>
+            document.querySelectorAll(
+                "#content-main form input:not([type=hidden]), #content-main form select, #content-main form textarea, #content-main form button"
+            ).forEach((control) => {
+                control.disabled = true;
+            });
+        </script>
+    {% endif %}
     <script src="{% static 'js/admin-drafts.js' %}" defer></script>
 {% endblock %}

@@ -8,7 +8,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.signing import dumps
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseNotAllowed, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import urlencode
 
@@ -87,11 +87,38 @@ class DraftableAdminMixin:
 
         if obj is None:
             return None
+        return self._find_existing_draft(request, obj)
+
+    def _find_existing_draft(self, request, obj):
+        if obj is None:
+            return None
         return AdminDraft.objects.filter(
             owner=request.user,
             content_type=self._draft_content_type(),
             target_object_id=str(obj.pk),
         ).first()
+
+    def _draft_edit_url(self, request, obj, draft=None):
+        query = request.GET.copy()
+        query.pop("view_current", None)
+        query.pop("conflict", None)
+        if draft is None:
+            query.pop("draft", None)
+        else:
+            query["draft"] = str(draft.pk)
+        query_string = query.urlencode()
+        return f"{request.path}?{query_string}" if query_string else request.path
+
+    @staticmethod
+    def _disable_form(form):
+        for field in form.fields.values():
+            field.disabled = True
+
+    def _disable_context_forms(self, context):
+        self._disable_form(context["adminform"].form)
+        for inline_admin_formset in context.get("inline_admin_formsets", ()):
+            for form in inline_admin_formset.formset.forms:
+                self._disable_form(form)
 
     def _pending_draft_context(self, request, obj, form, inline_admin_formsets):
         formsets = [inline_admin_formset.formset for inline_admin_formset in inline_admin_formsets]
@@ -185,6 +212,9 @@ class DraftableAdminMixin:
         request._admin_draft_saved_object = obj
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        viewing_current = request.GET.get("view_current") == "1"
+        if request.method == "POST" and viewing_current:
+            return HttpResponseNotAllowed(["GET"])
         draft = None
         obj = None
         if request.method == "POST":
@@ -219,13 +249,25 @@ class DraftableAdminMixin:
             context.get("original"),
         )
         if draft is None:
-            if request.GET.get("view_current") != "1":
+            if not viewing_current:
                 context.update(self._pending_draft_context(
                     request,
                     context.get("original"),
                     context["adminform"].form,
                     context.get("inline_admin_formsets", ()),
                 ))
+            else:
+                current_draft = self._find_existing_draft(request, context.get("original"))
+                context.update({
+                    "admin_view_current": True,
+                    "admin_view_current_edit_url": self._draft_edit_url(
+                        request,
+                        context.get("original"),
+                        current_draft,
+                    ),
+                    "admin_view_current_object_type": self.model._meta.verbose_name,
+                })
+                self._disable_context_forms(context)
             return response
 
         self._restore_form(context["adminform"].form, draft.payload)
