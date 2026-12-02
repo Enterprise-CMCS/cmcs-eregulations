@@ -26,7 +26,7 @@
   <div id="user-tools">
     {% if user.is_active and user.is_staff %}
       <a href="{% url 'homepage' %}">View site</a> /
-      <a href="{% url 'admin_drafts:list' %}">Drafts</a> /
+      <a href="{% url 'admin:admin_drafts_admindraft_changelist' %}">Drafts</a> /
       <form
         id="oidc_logout"
         method="post"

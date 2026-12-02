@@ -99,6 +99,8 @@ class AdminDraft(models.Model):
     discarded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+        verbose_name = "Draft"
+        verbose_name_plural = "Drafts"
         ordering = ("-updated_at",)
         constraints = (
             models.UniqueConstraint(
