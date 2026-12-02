@@ -22,6 +22,7 @@
             data-login-url="{{ admin_draft_login_url }}"
             data-discard-redirect-url="{{ admin_draft_discard_redirect_url }}"
         ></div>
+        <span id="admin-draft-status" role="status" aria-live="polite">Draft saved</span>
         <input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">
         <button id="admin-draft-discard" type="button">Discard draft</button>
     {% endif %}

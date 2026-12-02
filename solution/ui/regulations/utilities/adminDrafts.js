@@ -88,10 +88,23 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     let saving = null;
     let saveTimer = null;
     let attachmentUpload = null;
+    const statusElement = documentObject.querySelector("#admin-draft-status");
 
     const setStatus = (status) => {
         state.dataset.draftStatus = status;
+        if (statusElement) {
+            statusElement.textContent = {
+                "discard-failed": "Draft discard failed",
+                "save-failed": "Draft save failed",
+                saved: "Draft saved",
+                saving: "Saving draft…",
+                unsaved: "Unsaved draft changes",
+                uploading: "Saving draft attachment…",
+            }[status] || status;
+        }
     };
+
+    setStatus("saved");
 
     const reauthenticate = () => {
         const next = nextPath(windowObject);

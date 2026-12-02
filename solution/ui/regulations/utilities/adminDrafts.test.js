@@ -22,6 +22,7 @@ function createPage() {
             <button type="submit" name="_save">Save</button>
         </form>
         <button id="admin-draft-discard" type="button">Discard draft</button>
+        <span id="admin-draft-status" role="status">Draft saved</span>
     `;
 }
 
@@ -53,6 +54,7 @@ describe("admin draft tracker", () => {
         expect(payload.fields).toEqual({ title: "Draft title", enabled: true });
         expect(payload.inlines.rows[0]).toEqual({ name: "Inline value" });
         expect(tracker.formPayload().fields.title).toBe("Draft title");
+        await vi.waitFor(() => expect(document.querySelector("#admin-draft-status").textContent).toBe("Draft saved"));
         tracker.destroy();
     });
 
