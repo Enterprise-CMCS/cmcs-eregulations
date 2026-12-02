@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from admin_drafts.models import AdminDraft, AdminDraftAttachment, AdminDraftConfiguration
@@ -13,6 +14,7 @@ from admin_drafts.services import (
     create_draft,
     discard_draft,
     recover_draft,
+    save_attachment,
     save_draft,
 )
 
@@ -81,6 +83,19 @@ def test_superuser_must_recover_before_editing_another_users_draft(users, conten
 
     with pytest.raises(DraftAccessError):
         save_draft(draft, superuser, {"fields": {"title": "Changed"}})
+
+
+@pytest.mark.django_db
+def test_only_draft_owner_can_save_attachment_bytes(users, content_type):
+    owner, other, superuser = users
+    draft, _ = create_draft(owner, content_type)
+
+    for user in (other, superuser):
+        uploaded = SimpleUploadedFile("draft.txt", b"data", content_type="text/plain")
+        with pytest.raises(DraftAccessError):
+            save_attachment(draft, user, uploaded, field_name="file_upload")
+
+    assert not AdminDraftAttachment.objects.filter(draft=draft).exists()
 
 
 @pytest.mark.django_db

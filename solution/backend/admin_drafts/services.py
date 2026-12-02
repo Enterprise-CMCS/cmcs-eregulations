@@ -142,7 +142,7 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
 
     _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
-    if not can_discard_draft(user, draft):
+    if not can_edit_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
     if draft.status != AdminDraft.STATUS_ACTIVE:
         raise DraftStateError("Only active drafts can receive attachments.")
