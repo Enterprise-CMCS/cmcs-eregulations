@@ -12,7 +12,7 @@ function createPage() {
             data-draft-attachment-url="/admin/drafts/1/attachment/"
             data-discard-redirect-url="/admin/"
         ></div>
-        <form method="post">
+        <form id="publiclink_form" method="post">
             <input name="title" value="Draft title">
             <input name="enabled" type="checkbox" checked>
             <input name="rows-TOTAL_FORMS" value="1">
@@ -28,6 +28,10 @@ function createPage() {
 describe("admin draft tracker", () => {
     beforeEach(() => {
         createPage();
+        const logoutForm = document.createElement("form");
+        logoutForm.id = "oidc_logout";
+        logoutForm.method = "post";
+        document.body.prepend(logoutForm);
         vi.useFakeTimers();
     });
 

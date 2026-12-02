@@ -81,7 +81,7 @@ function formPayload(form) {
 
 export function createAdminDraftTracker({ documentObject = document, windowObject = window, fetchFunction = fetch } = {}) {
     const state = documentObject.querySelector("#admin-draft-state");
-    const form = documentObject.querySelector("form[method='post']");
+    const form = documentObject.querySelector("form[id$='_form']");
     if (!state || !form) return null;
 
     let dirty = false;
