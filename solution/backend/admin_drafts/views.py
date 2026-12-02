@@ -1,6 +1,10 @@
 import json
 
+from django.contrib import admin
 from django.http import JsonResponse
+from django.shortcuts import render
+from django.urls import reverse
+from django.utils.http import urlencode
 from django.views.decorators.http import require_GET, require_POST
 
 from .auth import admin_reauthentication_url
@@ -48,6 +52,23 @@ def _draft_data(draft):
     }
 
 
+def _resume_url(draft):
+    model = draft.content_type.model_class()
+    if model not in admin.site._registry:
+        return None
+    route = "change" if draft.target_object_id else "add"
+    name = f"admin:{draft.content_type.app_label}_{draft.content_type.model}_{route}"
+    args = [draft.target_object_id] if draft.target_object_id else []
+    return f"{reverse(name, args=args)}?{urlencode({'draft': str(draft.pk)})}"
+
+
+def _html_draft_data(draft):
+    data = _draft_data(draft)
+    data["owner"] = draft.owner.get_username()
+    data["resume_url"] = _resume_url(draft)
+    return data
+
+
 @require_GET
 def draft_list(request):
     if not _authenticated_staff(request):
@@ -56,6 +77,8 @@ def draft_list(request):
     drafts = AdminDraft.objects.filter(status=AdminDraft.STATUS_ACTIVE)
     if not request.user.is_superuser:
         drafts = drafts.filter(owner=request.user)
+    if "text/html" in request.headers.get("Accept", ""):
+        return render(request, "admin_drafts/list.html", {"drafts": [_html_draft_data(draft) for draft in drafts]})
     return JsonResponse({"drafts": [_draft_data(draft) for draft in drafts]})
 
 
