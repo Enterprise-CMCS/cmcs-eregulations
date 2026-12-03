@@ -5,7 +5,7 @@ import AccessLink from "./AccessLink.vue";
 
 describe("Access Link", () => {
     it("Renders a link with the correct base path and active class", async () => {
-        window.location = { pathname: "/test/base/get-account-access/" };
+        window.history.replaceState({}, "", "/test/base/get-account-access/");
 
         const wrapper = mount(AccessLink, {
             props: {

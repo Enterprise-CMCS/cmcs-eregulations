@@ -1,12 +1,23 @@
 import { describe, it, expect } from "vitest";
 import { mount } from "@vue/test-utils";
+import { createVuetify } from "vuetify";
+import * as components from "vuetify/components";
+import * as directives from "vuetify/directives";
 
 import IconCard from "./IconCard.vue";
+
+const vuetify = createVuetify({
+    components,
+    directives,
+});
 
 describe("IconCard", () => {
     describe("renders the correct icon based on the icon prop", () => {
         it("renders the 'book' icon when iconType is 'book'", () => {
             const wrapper = mount(IconCard, {
+                global: {
+                    plugins: [vuetify],
+                },
                 props: {
                     iconType: "book",
                 },
@@ -16,8 +27,11 @@ describe("IconCard", () => {
             expect(wrapper.html()).toMatchSnapshot();
         });
 
-        it("renders the 'book' icon when iconType is 'book'", () => {
+        it("renders the 'clipboard' icon when iconType is 'clipboard'", () => {
             const wrapper = mount(IconCard, {
+                global: {
+                    plugins: [vuetify],
+                },
                 props: {
                     iconType: "clipboard",
                 },
@@ -27,8 +41,11 @@ describe("IconCard", () => {
             expect(wrapper.html()).toMatchSnapshot();
         });
 
-        it("renders the 'book' icon when iconType is 'book'", () => {
+        it("renders the 'search' icon when iconType is 'search'", () => {
             const wrapper = mount(IconCard, {
+                global: {
+                    plugins: [vuetify],
+                },
                 props: {
                     iconType: "search",
                 },

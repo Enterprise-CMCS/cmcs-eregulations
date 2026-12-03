@@ -1,3 +1,3 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Subject Chip > Renders a Subject Chip 1`] = `"<router-link class="subject__chip" data-testid="add-subject-chip-2" to="[object Object]">Subject Name</router-link>"`;
+exports[`Subject Chip > Renders a Subject Chip 1`] = `"<a class="subject__chip" title="View resources for Subject Name" data-testid="add-subject-chip-2">Subject Name</a>"`;

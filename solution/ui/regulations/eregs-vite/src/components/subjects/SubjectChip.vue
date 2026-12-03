@@ -1,8 +1,8 @@
 <script setup>
 import { inject } from "vue";
 
-const base = inject("homeUrl") ?? "/";
-const currentRouteName = inject("currentRouteName") ?? "subjects";
+const base = inject("homeUrl", "/") ?? "/";
+const currentRouteName = inject("currentRouteName", "subjects") ?? "subjects";
 
 defineProps({
     subjectId: {
