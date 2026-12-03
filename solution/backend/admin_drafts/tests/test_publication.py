@@ -8,6 +8,7 @@ from django.test import RequestFactory
 
 from admin_drafts.mixins import DraftableAdminMixin
 from admin_drafts.models import AdminDraft, AdminDraftConfiguration
+from admin_drafts.serialization import payload_digest
 from admin_drafts.services import create_draft
 from resources.models import PublicLink
 
@@ -182,6 +183,120 @@ def test_canonical_change_conflict_blocks_publication_and_preserves_newer_value(
     assert response.status_code == 302
     assert "conflict=1" in response["Location"]
     assert configuration.retention_days == 300
+    assert AdminDraft.objects.filter(pk=draft.pk).exists()
+
+
+@pytest.mark.django_db
+def test_disjoint_canonical_changes_rebase_draft_without_publishing():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    draft = _create_existing_draft(model_admin, user, configuration)
+    base_retention = draft.base_snapshot["fields"]["retention_days"]
+
+    configuration.retention_days = 300
+    configuration.save()
+    request = _request(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}",
+        user,
+        {
+            "drafts_enabled": "on",
+            "retention_days": str(base_retention),
+            "max_attachment_size_mb": "5",
+            "_save": "Save",
+            "_admin_draft_id": str(draft.pk),
+            "_admin_draft_revision": "0",
+        },
+    )
+
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    configuration.refresh_from_db()
+    draft.refresh_from_db()
+    assert response.status_code == 302
+    assert "conflict=1" not in response["Location"]
+    assert configuration.retention_days == 300
+    assert configuration.max_attachment_size_mb == 10
+    assert draft.base_snapshot["fields"]["retention_days"] == 300
+    assert draft.payload["fields"]["retention_days"] == 300
+    assert draft.payload["fields"]["max_attachment_size_mb"] == "5"
+    assert draft.draft_revision == 1
+
+    save_request = _request(
+        response["Location"],
+        user,
+        {
+            "drafts_enabled": "on",
+            "retention_days": "300",
+            "max_attachment_size_mb": "5",
+            "_save": "Save",
+            "_admin_draft_id": str(draft.pk),
+            "_admin_draft_revision": "1",
+        },
+    )
+    saved_response = model_admin.change_view(save_request, str(configuration.pk))
+
+    configuration.refresh_from_db()
+    assert saved_response.status_code in {301, 302, 303, 307, 308}
+    assert configuration.retention_days == 300
+    assert configuration.max_attachment_size_mb == 5
+    assert not AdminDraft.objects.filter(pk=draft.pk).exists()
+
+
+@pytest.mark.django_db
+def test_canonical_conflict_choices_rebase_only_the_draft():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    draft = _create_existing_draft(model_admin, user, configuration)
+    draft.payload = {**draft.payload, "fields": {**draft.payload["fields"], "retention_days": "120"}}
+    draft.draft_revision = 1
+    draft.save(update_fields=("payload", "draft_revision"))
+    configuration.retention_days = 300
+    configuration.save()
+    conflict_url = (
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/"
+        f"?draft={draft.pk}&conflict=1"
+    )
+    get_request = RequestFactory().get(conflict_url)
+    get_request.user = user
+    conflict_page = model_admin.change_view(get_request, str(configuration.pk))
+    conflict = next(
+        item for item in conflict_page.context_data["admin_draft_conflicts"]
+        if item["path"] == "fields.retention_days"
+    )
+    conflict_page.render()
+    conflict_html = conflict_page.content.decode()
+    assert "Resolve overlapping changes" in conflict_html
+    assert "Currently saved" in conflict_html
+    assert conflict["display_path"] == "Draft retention (days)"
+    assert '<th scope="row">Draft retention (days)</th>' in conflict_html
+    assert 'class="button admin-draft-conflict-actions" name="_resolve_draft_conflicts"' in conflict_html
+    assert '<div class="submit-row admin-draft-conflict-actions">' not in conflict_html
+    assert f'name="_draft_conflict_choice_{conflict["choice_key"]}"' in conflict_html
+    assert "Apply choices to draft" in conflict_html
+    post_data = {
+        "drafts_enabled": "on",
+        "retention_days": "120",
+        "max_attachment_size_mb": "10",
+        "_resolve_draft_conflicts": "1",
+        "_admin_draft_id": str(draft.pk),
+        "_admin_draft_revision": "1",
+        "_admin_draft_conflict_hash": payload_digest(model_admin._canonical_payload(get_request, configuration)),
+        f"_draft_conflict_choice_{conflict['choice_key']}": "current",
+    }
+    post_request = _request(conflict_url, user, post_data)
+
+    response = model_admin.change_view(post_request, str(configuration.pk))
+
+    configuration.refresh_from_db()
+    draft.refresh_from_db()
+    assert response.status_code == 302
+    assert "conflict=1" not in response["Location"]
+    assert configuration.retention_days == 300
+    assert draft.base_snapshot["fields"]["retention_days"] == 300
+    assert draft.payload["fields"]["retention_days"] == 300
+    assert draft.draft_revision == 2
     assert AdminDraft.objects.filter(pk=draft.pk).exists()
 
 

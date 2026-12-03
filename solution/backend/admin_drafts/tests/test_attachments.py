@@ -35,6 +35,8 @@ def test_attachment_endpoint_stores_bytes_without_creating_canonical_data(owner,
     attachment = AdminDraftAttachment.objects.get(draft=draft)
     assert bytes(attachment.content_bytes) == b"draft content"
     assert response.json()["original_filename"] == "draft.txt"
+    draft.refresh_from_db()
+    assert response.json()["draft_revision"] == draft.draft_revision == 1
 
 
 @pytest.mark.django_db

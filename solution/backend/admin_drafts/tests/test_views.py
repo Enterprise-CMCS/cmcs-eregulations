@@ -167,6 +167,105 @@ def test_draft_save_returns_conflict_without_overwriting(users, draft):
 
 
 @pytest.mark.django_db
+def test_draft_save_auto_merges_disjoint_changes_from_another_session(users, draft):
+    client = Client()
+    _login(client, users[0])
+    base_payload = {"fields": {"title": "Base title", "summary": "Base summary"}}
+    draft.payload = base_payload
+    draft.save(update_fields=("payload",))
+    url = reverse("admin_drafts:save", args=[draft.pk])
+    remote = {"fields": {"title": "Remote title", "summary": "Base summary"}}
+    local = {"fields": {"title": "Base title", "summary": "Local summary"}}
+    client.post(
+        url,
+        data=json.dumps({"expected_revision": 0, "base_payload": base_payload, "payload": remote}),
+        content_type="application/json",
+    )
+
+    response = client.post(
+        url,
+        data=json.dumps({"expected_revision": 0, "base_payload": base_payload, "payload": local}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["merged"] is True
+    draft.refresh_from_db()
+    assert draft.payload == {"fields": {"title": "Remote title", "summary": "Local summary"}}
+    assert draft.draft_revision == 2
+
+
+@pytest.mark.django_db
+def test_draft_save_resolves_overlapping_change_to_latest_draft_value(users, draft):
+    client = Client()
+    _login(client, users[0])
+    base_payload = {"fields": {"title": "Base"}}
+    remote = {"fields": {"title": "Remote"}}
+    local = {"fields": {"title": "Local"}}
+    draft.payload = base_payload
+    draft.save(update_fields=("payload",))
+    url = reverse("admin_drafts:save", args=[draft.pk])
+    client.post(
+        url,
+        data=json.dumps({"expected_revision": 0, "base_payload": base_payload, "payload": remote}),
+        content_type="application/json",
+    )
+
+    conflict = client.post(
+        url,
+        data=json.dumps({"expected_revision": 0, "base_payload": base_payload, "payload": local}),
+        content_type="application/json",
+    )
+
+    assert conflict.status_code == 409
+    assert conflict.json()["conflicts"][0]["path"] == "fields.title"
+    resolved = client.post(
+        url,
+        data=json.dumps({
+            "expected_revision": conflict.json()["draft"]["draft_revision"],
+            "base_payload": base_payload,
+            "payload": local,
+            "conflict_choices": {"fields.title": "current"},
+        }),
+        content_type="application/json",
+    )
+
+    assert resolved.status_code == 200
+    assert resolved.json()["resolved"] is True
+    draft.refresh_from_db()
+    assert draft.payload == remote
+
+
+@pytest.mark.django_db
+def test_stale_base_payload_cannot_overwrite_latest_draft_at_current_revision(users, draft):
+    client = Client()
+    _login(client, users[0])
+    base_payload = {"fields": {"title": "Base"}}
+    remote = {"fields": {"title": "Remote"}}
+    local = {"fields": {"title": "Local"}}
+    draft.payload = base_payload
+    draft.save(update_fields=("payload",))
+    url = reverse("admin_drafts:save", args=[draft.pk])
+    client.post(
+        url,
+        data=json.dumps({"expected_revision": 0, "base_payload": base_payload, "payload": remote}),
+        content_type="application/json",
+    )
+
+    response = client.post(
+        url,
+        data=json.dumps({"expected_revision": 1, "base_payload": base_payload, "payload": local}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 409
+    assert response.json()["conflicts"][0]["path"] == "fields.title"
+    draft.refresh_from_db()
+    assert draft.payload == remote
+    assert draft.draft_revision == 1
+
+
+@pytest.mark.django_db
 def test_disabled_configuration_blocks_draft_save(users, draft):
     config = AdminDraftConfiguration.get_solo()
     config.drafts_enabled = False

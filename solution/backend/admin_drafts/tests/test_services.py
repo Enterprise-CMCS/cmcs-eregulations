@@ -13,6 +13,7 @@ from admin_drafts.services import (
     DraftStateError,
     create_draft,
     discard_draft,
+    rebase_draft,
     save_attachment,
     save_draft,
 )
@@ -65,6 +66,59 @@ def test_save_draft_increments_revision_and_refreshes_expiry(users, content_type
 
 
 @pytest.mark.django_db
+def test_rebase_draft_updates_payload_and_base_without_publishing(users, content_type):
+    owner, _, _ = users
+    draft, _ = create_draft(owner, content_type, payload={"fields": {"title": "Draft"}})
+    merged_payload = {"fields": {"title": "Draft", "summary": "Current"}}
+    current_snapshot = {"fields": {"title": "Original", "summary": "Current"}}
+
+    rebased = rebase_draft(
+        draft,
+        owner,
+        merged_payload,
+        current_snapshot,
+        expected_revision=0,
+    )
+
+    assert rebased.payload == merged_payload
+    assert rebased.base_snapshot == current_snapshot
+    assert rebased.draft_revision == 1
+    assert AdminDraft.objects.filter(pk=draft.pk).exists()
+
+    with pytest.raises(DraftRevisionConflict):
+        rebase_draft(draft, owner, {}, {}, expected_revision=0)
+
+
+@pytest.mark.django_db
+def test_rebase_can_discard_a_staged_attachment_when_current_file_is_kept(users, content_type):
+    owner, _, _ = users
+    baseline = {"file_fields": {"file_upload": '{"name": "old.pdf"}'}}
+    draft, _ = create_draft(owner, content_type, base_snapshot=baseline)
+    attachment = AdminDraftAttachment.objects.create(
+        draft=draft,
+        field_name="file_upload",
+        original_filename="staged.pdf",
+        content_type="application/pdf",
+        size=4,
+        sha256="b" * 64,
+        content_bytes=b"data",
+    )
+    current = {"file_fields": {"file_upload": '{"name": "current.pdf"}'}}
+
+    rebased = rebase_draft(
+        draft,
+        owner,
+        {"file_fields": {"file_upload": "staged marker"}},
+        current,
+        expected_revision=0,
+        discard_attachment=True,
+    )
+
+    assert rebased.payload == current
+    assert not AdminDraftAttachment.objects.filter(pk=attachment.pk).exists()
+
+
+@pytest.mark.django_db
 def test_non_owner_cannot_save_or_discard_draft(users, content_type):
     owner, other, _ = users
     draft, _ = create_draft(owner, content_type)
@@ -98,6 +152,7 @@ def test_owner_and_superuser_can_save_attachment_bytes(users, content_type):
     assert AdminDraftAttachment.objects.filter(draft=draft).exists()
     draft.refresh_from_db()
     assert draft.last_saved_by_id == superuser.pk
+    assert draft.draft_revision == 1
     assert draft.expires_at > timezone.now()
 
 

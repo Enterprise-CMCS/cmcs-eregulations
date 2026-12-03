@@ -11,6 +11,7 @@ from .auth import admin_reauthentication_url
 from .mixins import DraftableAdminMixin
 from .models import AdminDraft
 from .navigation import draft_resume_url
+from .serialization import payloads_equal, three_way_merge_payload
 from .services import (
     DraftAccessError,
     DraftRevisionConflict,
@@ -55,6 +56,28 @@ def _draft_data(draft):
         "discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
         "attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
     }
+
+
+def _draft_merge_conflict_response(request, current, base_payload, local_payload, *, detail, choices=None):
+    merged_payload, conflicts = three_way_merge_payload(
+        base_payload,
+        current.payload,
+        local_payload,
+        choices=choices,
+    )
+    model = current.content_type.model_class()
+    model_admin = admin.site._registry.get(model)
+    if isinstance(model_admin, DraftableAdminMixin):
+        target = model_admin.get_object(request, current.target_object_id) if current.target_object_id else None
+        conflicts = model_admin._label_conflicts(request, target, conflicts)
+    return JsonResponse({
+        "detail": detail,
+        "draft": _draft_data(current),
+        "base_payload": base_payload,
+        "local_payload": local_payload,
+        "merged_payload": merged_payload,
+        "conflicts": conflicts,
+    }, status=409)
 
 
 @require_GET
@@ -153,12 +176,73 @@ def draft_save(request, draft_id):
         return JsonResponse({"detail": "Request body must be valid JSON."}, status=400)
     if not isinstance(data, dict) or not isinstance(data.get("payload"), dict):
         return JsonResponse({"detail": "Request must include an object payload."}, status=400)
+    base_payload = data.get("base_payload")
+    choices = data.get("conflict_choices", {})
+    if base_payload is not None and not isinstance(base_payload, dict):
+        return JsonResponse({"detail": "Base payload must be an object."}, status=400)
+    if not isinstance(choices, dict) or any(value not in {"current", "draft"} for value in choices.values()):
+        return JsonResponse({"detail": "Conflict choices are invalid."}, status=400)
+    if choices and base_payload is None:
+        return JsonResponse({"detail": "A base payload is required to resolve draft conflicts."}, status=400)
+
+    if base_payload is None:
+        try:
+            saved = save_draft(
+                draft,
+                request.user,
+                data["payload"],
+                expected_revision=data.get("expected_revision"),
+                label=data.get("label"),
+            )
+        except DraftRevisionConflict:
+            try:
+                current = AdminDraft.objects.get(pk=draft_id)
+            except AdminDraft.DoesNotExist:
+                return JsonResponse({"detail": "Draft not found."}, status=404)
+            return JsonResponse({"detail": "Draft revision conflict.", "draft": _draft_data(current)}, status=409)
+        except AdminDraft.DoesNotExist:
+            return JsonResponse({"detail": "Draft not found."}, status=404)
+        except DraftAccessError as exc:
+            return JsonResponse({"detail": str(exc)}, status=403)
+        except DraftStateError as exc:
+            return JsonResponse({"detail": str(exc)}, status=400)
+        return JsonResponse(_draft_data(saved))
+
+    _, current_conflicts = three_way_merge_payload(base_payload, draft.payload, data["payload"])
+    current_paths = {conflict["path"] for conflict in current_conflicts}
+    if choices and (
+        data.get("expected_revision") != draft.draft_revision
+        or set(choices) - current_paths
+    ):
+        return _draft_merge_conflict_response(
+            request,
+            draft,
+            base_payload,
+            data["payload"],
+            detail="Draft changed while conflicts were being resolved.",
+        )
+
+    merged, conflicts = three_way_merge_payload(
+        base_payload,
+        draft.payload,
+        data["payload"],
+        choices=choices,
+    )
+    if conflicts:
+        return _draft_merge_conflict_response(
+            request,
+            draft,
+            base_payload,
+            data["payload"],
+            detail="Draft changes overlap and need your attention.",
+            choices=choices,
+        )
 
     try:
         saved = save_draft(
             draft,
             request.user,
-            data["payload"],
+            merged,
             expected_revision=data.get("expected_revision"),
             label=data.get("label"),
         )
@@ -167,13 +251,53 @@ def draft_save(request, draft_id):
             current = AdminDraft.objects.get(pk=draft_id)
         except AdminDraft.DoesNotExist:
             return JsonResponse({"detail": "Draft not found."}, status=404)
-        return JsonResponse({"detail": "Draft revision conflict.", "draft": _draft_data(current)}, status=409)
+        merged, conflicts = three_way_merge_payload(base_payload, current.payload, data["payload"])
+        if conflicts:
+            return _draft_merge_conflict_response(
+                request,
+                current,
+                base_payload,
+                data["payload"],
+                detail="Draft revision conflict.",
+            )
+        try:
+            saved = save_draft(
+                current,
+                request.user,
+                merged,
+                expected_revision=current.draft_revision,
+                label=data.get("label"),
+            )
+        except DraftRevisionConflict:
+            try:
+                latest = AdminDraft.objects.get(pk=draft_id)
+            except AdminDraft.DoesNotExist:
+                return JsonResponse({"detail": "Draft not found."}, status=404)
+            return _draft_merge_conflict_response(
+                request,
+                latest,
+                base_payload,
+                data["payload"],
+                detail="Draft changed again while merging.",
+            )
+        except AdminDraft.DoesNotExist:
+            return JsonResponse({"detail": "Draft not found."}, status=404)
+        except DraftAccessError as exc:
+            return JsonResponse({"detail": str(exc)}, status=403)
+        except DraftStateError as exc:
+            return JsonResponse({"detail": str(exc)}, status=400)
+        return JsonResponse({**_draft_data(saved), "merged": True})
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
     except DraftAccessError as exc:
         return JsonResponse({"detail": str(exc)}, status=403)
     except DraftStateError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
+
+    if choices:
+        return JsonResponse({**_draft_data(saved), "resolved": True})
+    if not payloads_equal(merged, data["payload"]):
+        return JsonResponse({**_draft_data(saved), "merged": True})
     return JsonResponse(_draft_data(saved))
 
 
@@ -222,10 +346,15 @@ def draft_attachment(request, draft_id):
         return JsonResponse({"detail": str(exc)}, status=400)
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
+    try:
+        latest = AdminDraft.objects.only("draft_revision").get(pk=draft_id)
+    except AdminDraft.DoesNotExist:
+        return JsonResponse({"detail": "Draft not found."}, status=404)
     return JsonResponse({
         "field_name": attachment.field_name,
         "original_filename": attachment.original_filename,
         "content_type": attachment.content_type,
         "size": attachment.size,
         "sha256": attachment.sha256,
+        "draft_revision": latest.draft_revision,
     })

@@ -1,10 +1,13 @@
 const EXCLUDED_FIELDS = new Set([
     "csrfmiddlewaretoken",
     "_admin_draft_id",
+    "_admin_draft_revision",
+    "_admin_draft_conflict_hash",
     "_save",
     "_continue",
     "_addanother",
     "_saveasnew",
+    "_resolve_draft_conflicts",
 ]);
 
 const SAVE_DELAY_MS = 750;
@@ -31,6 +34,119 @@ function addValue(target, name, value) {
     }
 }
 
+function isExcludedField(name) {
+    return EXCLUDED_FIELDS.has(name)
+        || name.startsWith("_draft_conflict_choice_")
+        || name.startsWith("_draft_save_conflict_choice_");
+}
+
+function clonePayload(payload) {
+    return JSON.parse(JSON.stringify(payload));
+}
+
+function renderDraftConflictPanel(documentObject, conflicts, onApply) {
+    const panel = documentObject.querySelector("#admin-draft-save-conflict-panel");
+    if (!panel) return;
+
+    panel.replaceChildren();
+    panel.hidden = false;
+    panel.className = "admin-draft-conflict-panel";
+    panel.setAttribute("role", "region");
+    panel.setAttribute("aria-labelledby", "admin-draft-save-conflict-title");
+
+    const heading = documentObject.createElement("h2");
+    heading.id = "admin-draft-save-conflict-title";
+    heading.textContent = "This draft was updated in another session";
+    panel.append(heading);
+
+    const description = documentObject.createElement("p");
+    description.textContent = "Choose which value to keep for each overlapping change. Applying choices saves only the draft; the canonical object is unchanged until you click Admin Save.";
+    panel.append(description);
+
+    const table = documentObject.createElement("table");
+    table.className = "admin-draft-conflict-table";
+    const header = documentObject.createElement("thead");
+    const headerRow = documentObject.createElement("tr");
+    ["Field", "Previously saved", "Latest draft", "Your changes"].forEach((label) => {
+        const cell = documentObject.createElement("th");
+        cell.scope = "col";
+        cell.textContent = label;
+        headerRow.append(cell);
+    });
+    header.append(headerRow);
+    table.append(header);
+
+    const body = documentObject.createElement("tbody");
+    const choiceGroups = [];
+    conflicts.forEach((conflict, index) => {
+        const row = documentObject.createElement("tr");
+        const field = documentObject.createElement("th");
+        field.scope = "row";
+        field.textContent = conflict.display_path || conflict.path;
+        row.append(field);
+
+        ["base", "current", "draft"].forEach((key) => {
+            const cell = documentObject.createElement("td");
+            const value = documentObject.createElement("pre");
+            value.textContent = conflict[`${key}_display`] ?? String(conflict[key] ?? "(empty)");
+            cell.append(value);
+            if (key !== "base") {
+                const label = documentObject.createElement("label");
+                label.className = "admin-draft-conflict-choice";
+                const input = documentObject.createElement("input");
+                input.type = "radio";
+                input.name = `_draft_save_conflict_choice_${index}`;
+                input.value = key === "current" ? "current" : "draft";
+                input.dataset.adminDraftConflictControl = "true";
+                label.append(input, documentObject.createTextNode(
+                    key === "current" ? "Use latest saved value" : "Keep my value",
+                ));
+                cell.append(label);
+            }
+            row.append(cell);
+        });
+        body.append(row);
+        choiceGroups.push({ index, path: conflict.path });
+    });
+    table.append(body);
+    panel.append(table);
+
+    const error = documentObject.createElement("p");
+    error.className = "admin-draft-conflict-summary";
+    error.setAttribute("role", "alert");
+    error.hidden = true;
+    panel.append(error);
+
+    const applyButton = documentObject.createElement("button");
+    applyButton.type = "button";
+    applyButton.className = "button admin-draft-conflict-actions";
+    applyButton.textContent = "Apply choices to draft";
+    applyButton.dataset.adminDraftConflictControl = "true";
+    applyButton.addEventListener("click", async () => {
+        const choices = {};
+        for (const group of choiceGroups) {
+            const selected = panel.querySelector(`input[name="_draft_save_conflict_choice_${group.index}"]:checked`);
+            if (!selected) {
+                error.textContent = "Choose a value for every conflicting field.";
+                error.hidden = false;
+                return;
+            }
+            choices[group.path] = selected.value;
+        }
+        error.hidden = true;
+        applyButton.disabled = true;
+        try {
+            await onApply(choices);
+        } catch {
+            error.textContent = "The resolution could not be saved. Your draft was not replaced; please try again.";
+            error.hidden = false;
+        } finally {
+            applyButton.disabled = false;
+        }
+    });
+    panel.append(applyButton);
+}
+
 function formPayload(form) {
     const fields = {};
     const manyToMany = {};
@@ -49,7 +165,7 @@ function formPayload(form) {
     };
 
     for (const [name, rawValue] of new FormData(form).entries()) {
-        if (EXCLUDED_FIELDS.has(name) || name.endsWith("-TOTAL_FORMS") || name.endsWith("-INITIAL_FORMS")
+        if (isExcludedField(name) || name.endsWith("-TOTAL_FORMS") || name.endsWith("-INITIAL_FORMS")
             || name.endsWith("-MIN_NUM_FORMS") || name.endsWith("-MAX_NUM_FORMS")) continue;
         if (rawValue instanceof File) continue;
 
@@ -67,7 +183,7 @@ function formPayload(form) {
     }
 
     form.querySelectorAll("input[type='checkbox'][name]").forEach((input) => {
-        if (!EXCLUDED_FIELDS.has(input.name) && !inlineMatch(input.name)) {
+        if (!isExcludedField(input.name) && !inlineMatch(input.name)) {
             fields[input.name] = input.checked;
         }
     });
@@ -88,6 +204,9 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     let saving = null;
     let saveTimer = null;
     let attachmentUpload = null;
+    let draftConflictPending = false;
+    const previousConflictControlStates = new WeakMap();
+    let lastSavedPayload = clonePayload(formPayload(form));
     const statusElement = documentObject.querySelector("#admin-draft-status");
     const discardButton = documentObject.querySelector("#admin-draft-discard");
     const persistenceEnabled = state.dataset.draftPersistenceEnabled !== "false";
@@ -99,7 +218,9 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                 "discard-failed": "Draft discard failed",
                 disabled: "Draft saving disabled",
                 "create-conflict": "A draft already exists; reload this page to continue.",
+                "draft-conflict": "Draft conflicts need your attention",
                 "save-failed": "Draft save failed",
+                merged: "Draft changes merged; reloading the latest draft…",
                 saved: "Draft saved",
                 "not-saved": "Draft not saved",
                 saving: "Saving draft…",
@@ -111,9 +232,46 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
 
     setStatus(!persistenceEnabled ? "disabled" : state.dataset.draftPending === "true" ? "not-saved" : "saved");
 
+    const setDraftRevision = (revision) => {
+        state.dataset.draftRevision = String(revision);
+        const revisionInput = form.querySelector("input[name='_admin_draft_revision']");
+        if (revisionInput) revisionInput.value = String(revision);
+    };
+
+    const reloadDraftForm = (draftId, mergeStatus) => {
+        const url = new URL(windowObject.location.href);
+        url.searchParams.set("draft", draftId);
+        url.searchParams.delete("conflict");
+        url.searchParams.delete("view_current");
+        if (mergeStatus) url.searchParams.set("draft_merge", mergeStatus);
+        windowObject.location.assign(url.href);
+    };
+
+    const setDraftConflictPending = () => {
+        if (draftConflictPending) return;
+        draftConflictPending = true;
+        dirty = false;
+        windowObject.clearTimeout(saveTimer);
+        const panel = documentObject.querySelector("#admin-draft-save-conflict-panel");
+        form.querySelectorAll("input:not([type='hidden']), select, textarea, button").forEach((control) => {
+            if (panel?.contains(control)) return;
+            previousConflictControlStates.set(control, control.disabled);
+            control.disabled = true;
+        });
+    };
+
+    const clearDraftConflictPending = () => {
+        draftConflictPending = false;
+        form.querySelectorAll("input:not([type='hidden']), select, textarea, button").forEach((control) => {
+            if (!previousConflictControlStates.has(control)) return;
+            control.disabled = previousConflictControlStates.get(control);
+            previousConflictControlStates.delete(control);
+        });
+    };
+
     const applyDraftResult = (result) => {
         state.dataset.draftId = result.id;
-        state.dataset.draftRevision = String(result.draft_revision);
+        setDraftRevision(result.draft_revision);
         state.dataset.draftSaveUrl = result.save_url;
         state.dataset.draftDiscardUrl = result.discard_url;
         state.dataset.draftAttachmentUrl = result.attachment_url;
@@ -126,6 +284,15 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
             form.append(draftIdInput);
         }
         draftIdInput.value = result.id;
+        let revisionInput = form.querySelector("input[name='_admin_draft_revision']");
+        if (!revisionInput) {
+            revisionInput = documentObject.createElement("input");
+            revisionInput.type = "hidden";
+            revisionInput.name = "_admin_draft_revision";
+            form.append(revisionInput);
+        }
+        revisionInput.value = String(result.draft_revision);
+        lastSavedPayload = clonePayload(result.payload ?? formPayload(form));
         if (discardButton) {
             discardButton.classList.remove("admin-draft-disabled");
             discardButton.removeAttribute("aria-disabled");
@@ -142,19 +309,92 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         windowObject.location.assign(`${loginUrl}${separator}next=${encodeURIComponent(next)}`);
     };
 
+    const persistConflictResolution = async (conflictData, choices = null, attempt = 0) => {
+        const draft = conflictData.draft;
+        const body = choices
+            ? {
+                expected_revision: draft.draft_revision,
+                base_payload: conflictData.base_payload,
+                payload: conflictData.local_payload,
+                conflict_choices: choices,
+            }
+            : {
+                expected_revision: draft.draft_revision,
+                base_payload: draft.payload,
+                payload: conflictData.merged_payload,
+            };
+        const response = await fetchFunction(state.dataset.draftSaveUrl, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfToken(documentObject),
+                "X-Admin-Draft-Next": nextPath(windowObject),
+            },
+            body: JSON.stringify(body),
+        });
+        if (response.status === 401) {
+            reauthenticate();
+            return { draftConflict: true };
+        }
+        if (response.status === 409) {
+            const latestConflict = await response.json();
+            if (Array.isArray(latestConflict.conflicts) && latestConflict.conflicts.length === 0 && attempt < 2) {
+                setDraftConflictPending();
+                return persistConflictResolution(latestConflict, null, attempt + 1);
+            }
+            if (Array.isArray(latestConflict.conflicts) && latestConflict.conflicts.length > 0) {
+                setDraftConflictPending();
+                setDraftRevision(latestConflict.draft.draft_revision);
+                setStatus("draft-conflict");
+                renderDraftConflictPanel(documentObject, latestConflict.conflicts, (nextChoices) => (
+                    persistConflictResolution(latestConflict, nextChoices)
+                ));
+                return { draftConflict: true };
+            }
+            throw new Error("The draft kept changing while conflicts were resolved. Try again.");
+        }
+        if (!response.ok) throw new Error(`Draft conflict resolution failed: ${response.status}`);
+
+        const result = await response.json();
+        setDraftRevision(result.draft_revision);
+        lastSavedPayload = clonePayload(result.payload ?? body.payload);
+        dirty = false;
+        setStatus("merged");
+        reloadDraftForm(result.id, result.resolved ? "resolved" : "merged");
+        return { draftReloaded: true };
+    };
+
+    const handleDraftSaveConflict = async (conflictData) => {
+        if (!conflictData.draft || !Array.isArray(conflictData.conflicts)) {
+            setStatus("draft-conflict");
+            return { draftConflict: true };
+        }
+        setDraftRevision(conflictData.draft.draft_revision);
+        if (conflictData.conflicts.length === 0) {
+            setDraftConflictPending();
+            return persistConflictResolution(conflictData);
+        }
+        setDraftConflictPending();
+        setStatus("draft-conflict");
+        renderDraftConflictPanel(documentObject, conflictData.conflicts, (choices) => (
+            persistConflictResolution(conflictData, choices)
+        ));
+        return { draftConflict: true };
+    };
+
     const save = ({ keepalive = false, skipAttachment = false } = {}) => {
         if (!persistenceEnabled) return Promise.resolve(false);
+        if (draftConflictPending) return Promise.resolve(false);
         if (state.dataset.draftCreateConflict === "true") return Promise.resolve(false);
         if (saving) return saving;
         if (!dirty && !keepalive) return Promise.resolve(true);
 
         setStatus("saving");
+        let submittedPayload;
         const saveRequest = async () => {
             if (attachmentUpload && !skipAttachment) await attachmentUpload;
-            const body = JSON.stringify({
-                expected_revision: Number(state.dataset.draftRevision),
-                payload: formPayload(form),
-            });
+            submittedPayload = formPayload(form);
             if (!state.dataset.draftSaveUrl) {
                 const response = await fetchFunction(state.dataset.draftCreateUrl, {
                     method: "POST",
@@ -166,7 +406,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                     },
                     body: JSON.stringify({
                         base_token: state.dataset.draftBaseToken,
-                        payload: formPayload(form),
+                        payload: submittedPayload,
                     }),
                 });
                 if (response.status === 401) {
@@ -184,7 +424,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                 setStatus("saved");
                 return { draftCreated: true };
             }
-            return fetchFunction(state.dataset.draftSaveUrl, {
+            const response = await fetchFunction(state.dataset.draftSaveUrl, {
                 method: "POST",
                 credentials: "same-origin",
                 keepalive,
@@ -193,23 +433,41 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                     "X-CSRFToken": csrfToken(documentObject),
                     "X-Admin-Draft-Next": nextPath(windowObject),
                 },
-                body,
+                body: JSON.stringify({
+                    expected_revision: Number(state.dataset.draftRevision),
+                    base_payload: lastSavedPayload,
+                    payload: submittedPayload,
+                }),
             });
+            if (response.status === 409) {
+                return handleDraftSaveConflict(await response.json());
+            }
+            return response;
         };
         saving = saveRequest().then(async (response) => {
             if (response?.draftCreated) return true;
             if (response?.draftCreateConflict) return false;
+            if (response?.draftConflict || response?.draftReloaded) return false;
             if (response.status === 401) {
                 reauthenticate();
                 throw new Error("Admin session expired.");
             }
             if (!response.ok) throw new Error(`Draft save failed: ${response.status}`);
             const result = await response.json();
-            state.dataset.draftRevision = String(result.draft_revision);
+            setDraftRevision(result.draft_revision);
+            lastSavedPayload = clonePayload(result.payload ?? submittedPayload);
             dirty = false;
+            if (result.merged || result.resolved) {
+                setStatus("saved");
+                reloadDraftForm(result.id, result.resolved ? "resolved" : "merged");
+                return false;
+            }
             setStatus("saved");
             return true;
         }).catch((error) => {
+            if (draftConflictPending && !documentObject.querySelector("#admin-draft-save-conflict-panel")?.childElementCount) {
+                clearDraftConflictPending();
+            }
             setStatus("save-failed");
             throw error;
         }).finally(() => {
@@ -239,12 +497,14 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                 },
                 body,
             });
-        })().then((response) => {
+        })().then(async (response) => {
             if (response.status === 401) {
                 reauthenticate();
                 throw new Error("Admin session expired.");
             }
             if (!response.ok) throw new Error(`Draft attachment upload failed: ${response.status}`);
+            const result = await response.json();
+            setDraftRevision(result.draft_revision);
             dirty = true;
             setStatus("unsaved");
             return true;
@@ -257,7 +517,8 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         return attachmentUpload;
     };
 
-    const scheduleSave = () => {
+    const scheduleSave = (event) => {
+        if (draftConflictPending || event?.target?.closest?.("[data-admin-draft-conflict-control]")) return;
         dirty = true;
         setStatus("unsaved");
         windowObject.clearTimeout(saveTimer);
@@ -308,6 +569,11 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     const handleClick = (event) => {
         const link = event.target.closest?.("a[href]");
         if (!link || link.target || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        if (draftConflictPending) {
+            event.preventDefault();
+            setStatus("draft-conflict");
             return;
         }
         if (!dirty && !saving) return;

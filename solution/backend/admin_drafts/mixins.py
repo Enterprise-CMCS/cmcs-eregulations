@@ -1,21 +1,24 @@
-from copy import copy
+import json
+from copy import copy, deepcopy
 from io import BytesIO
 from uuid import UUID
 
 from django.contrib import messages
 from django.contrib.admin.utils import flatten_fieldsets, unquote
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import FieldDoesNotExist, PermissionDenied
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.signing import dumps
+from django.db import router, transaction
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import urlencode
+from django.utils.text import capfirst
 
 from .auth import admin_login_path
 from .models import AdminDraft, AdminDraftConfiguration
-from .serialization import payload_diff_paths, serialize_form_payload
-from .services import can_manage_draft, publish_draft
+from .serialization import payload_digest, serialize_form_payload, three_way_merge_payload
+from .services import DraftRevisionConflict, DraftStateError, can_manage_draft, publish_draft, rebase_draft
 
 
 class DraftableAdminMixin:
@@ -97,6 +100,7 @@ class DraftableAdminMixin:
         query = request.GET.copy()
         query.pop("view_current", None)
         query.pop("conflict", None)
+        query.pop("draft_merge", None)
         if draft is None:
             query.pop("draft", None)
         else:
@@ -142,7 +146,76 @@ class DraftableAdminMixin:
         inline_admin_formsets = self.get_inline_formsets(snapshot_request, formsets, inline_instances, obj)
         return serialize_form_payload(form, [item.formset for item in inline_admin_formsets])
 
-    def _submitted_payload(self, request, obj):
+    @staticmethod
+    def _draft_payload_with_staged_attachment(draft, payload=None):
+        payload = deepcopy(draft.payload if payload is None else payload)
+        if "file_fields" in draft.base_snapshot:
+            payload["file_fields"] = deepcopy(draft.base_snapshot["file_fields"])
+        attachment = getattr(draft, "attachment", None)
+        if attachment is not None:
+            payload.setdefault("file_fields", {})[attachment.field_name] = json.dumps(
+                {
+                    "staged_file": attachment.original_filename,
+                    "size": attachment.size,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+        return payload
+
+    @staticmethod
+    def _draft_base_snapshot(draft, current_payload):
+        base_snapshot = deepcopy(draft.base_snapshot)
+        attachment = getattr(draft, "attachment", None)
+        field_name = attachment.field_name if attachment is not None else None
+        current_file_fields = current_payload.get("file_fields", {})
+        if field_name and field_name in current_file_fields:
+            base_file_fields = base_snapshot.setdefault("file_fields", {})
+            if field_name not in base_file_fields:
+                base_file_fields[field_name] = json.dumps({"original_state": "unknown"}, sort_keys=True)
+        return base_snapshot
+
+    def _label_conflicts(self, request, obj, conflicts):
+        inline_labels = {}
+        if any(conflict["path"].startswith("inlines.") for conflict in conflicts):
+            snapshot_request = self._snapshot_request(request)
+            formsets, inline_instances = self._create_formsets(snapshot_request, obj, obj is not None)
+            for formset, inline in zip(formsets, inline_instances):
+                inline_labels[formset.prefix] = capfirst(str(inline.model._meta.verbose_name_plural))
+
+        model_form = None
+        for conflict in conflicts:
+            root, separator, remainder = conflict["path"].partition(".")
+            if not separator:
+                continue
+            if root == "inlines":
+                inline_prefix = remainder.split(".", maxsplit=1)[0]
+                conflict["display_path"] = f"{inline_labels.get(inline_prefix, inline_prefix)} (all rows)"
+                continue
+            if root not in {"fields", "many_to_many", "file_fields"}:
+                continue
+
+            field_name, _, nested_path = remainder.partition(".")
+            try:
+                label = self.model._meta.get_field(field_name).verbose_name
+            except FieldDoesNotExist:
+                if model_form is None:
+                    snapshot_request = self._snapshot_request(request)
+                    fieldsets = self.get_fieldsets(snapshot_request, obj)
+                    model_form_class = self.get_form(
+                        snapshot_request,
+                        obj,
+                        change=obj is not None,
+                        fields=flatten_fieldsets(fieldsets),
+                    )
+                    model_form = model_form_class(instance=obj) if obj is not None else model_form_class()
+                field = model_form.fields.get(field_name)
+                label = field.label if field is not None and field.label else field_name.replace("_", " ")
+            label = capfirst(str(label))
+            conflict["display_path"] = f"{label} › {nested_path}" if nested_path else label
+        return conflicts
+
+    def _submitted_payload(self, request, obj, draft=None):
         fieldsets = self.get_fieldsets(request, obj)
         model_form = self.get_form(
             request,
@@ -152,7 +225,8 @@ class DraftableAdminMixin:
         )
         form = model_form(request.POST, request.FILES, instance=obj)
         formsets, _ = self._create_formsets(request, obj, obj is not None)
-        return serialize_form_payload(form, formsets)
+        payload = serialize_form_payload(form, formsets)
+        return self._draft_payload_with_staged_attachment(draft, payload) if draft is not None else payload
 
     @staticmethod
     def _restore_attachment(request, draft):
@@ -171,10 +245,16 @@ class DraftableAdminMixin:
         )
         request._files = files
 
-    def _conflict_fields(self, draft, current_payload, submitted_payload):
-        canonical_changes = payload_diff_paths(draft.base_snapshot, current_payload)
-        submitted_changes = payload_diff_paths(draft.base_snapshot, submitted_payload)
-        return sorted(canonical_changes & submitted_changes)
+    def _locked_object(self, request, object_id):
+        if object_id is None:
+            return None
+        obj = self.get_object(request, unquote(object_id))
+        if obj is None:
+            return None
+        try:
+            return self.model._base_manager.select_for_update().get(pk=obj.pk)
+        except self.model.DoesNotExist:
+            return None
 
     def _current_admin_url(self, obj):
         if obj is None:
@@ -184,31 +264,131 @@ class DraftableAdminMixin:
             args=[obj.pk],
         )}?view_current=1"
 
-    def _conflict_response(self, request, draft, fields):
-        messages.error(
+    def _conflict_response(self, request, draft):
+        messages.warning(
             request,
-            "Draft conflicts detected in: " + ", ".join(fields) + ". Review the current version before saving.",
+            "The saved version changed while this draft was open. Review the comparison before publishing.",
         )
         query = urlencode({"draft": str(draft.pk), "conflict": "1"})
         return HttpResponseRedirect(f"{request.path}?{query}")
+
+    def _draft_form_url(self, request, draft):
+        query = request.GET.copy()
+        query.pop("conflict", None)
+        query.pop("draft_merge", None)
+        query["draft"] = str(draft.pk)
+        return f"{request.path}?{query.urlencode()}"
 
     def save_model(self, request, obj, form, change, *args, **kwargs):
         super().save_model(request, obj, form, change, *args, **kwargs)
         request._admin_draft_saved_object = obj
 
     def _prepare_draft_post(self, request, object_id, draft):
-        obj = self.get_object(request, unquote(object_id)) if object_id is not None else None
+        obj = self._locked_object(request, object_id)
         self._validate_draft_target(draft, obj)
+        expected_revision = request.POST.get("_admin_draft_revision")
+        if expected_revision and expected_revision != str(draft.draft_revision):
+            messages.warning(request, "This draft changed in another session. The latest draft has been reloaded.")
+            return obj, HttpResponseRedirect(self._draft_form_url(request, draft))
         if obj is not None:
-            conflicts = self._conflict_fields(
-                draft,
-                self._canonical_payload(request, obj),
-                self._submitted_payload(request, obj),
+            current_payload = self._canonical_payload(request, obj)
+            submitted_payload = self._submitted_payload(request, obj, draft)
+            base_snapshot = self._draft_base_snapshot(draft, current_payload)
+            merged_payload, conflicts = three_way_merge_payload(
+                base_snapshot,
+                current_payload,
+                submitted_payload,
             )
             if conflicts:
-                return obj, self._conflict_response(request, draft, conflicts)
+                return obj, self._conflict_response(request, draft)
+            if current_payload != base_snapshot:
+                try:
+                    rebase_draft(
+                        draft,
+                        request.user,
+                        merged_payload,
+                        current_payload,
+                        expected_revision=draft.draft_revision,
+                    )
+                except (AdminDraft.DoesNotExist, DraftRevisionConflict):
+                    messages.warning(request, "This draft changed in another session. Reload the latest draft before saving.")
+                    return obj, HttpResponseRedirect(self._draft_form_url(request, draft))
+                except DraftStateError:
+                    messages.error(request, "Draft saving was disabled before the merge completed.")
+                    return obj, HttpResponseRedirect(self._draft_form_url(request, draft))
+                messages.success(
+                    request,
+                    "Non-conflicting changes were merged into your draft. Review them, then click Save to publish.",
+                )
+                return obj, HttpResponseRedirect(self._draft_form_url(request, draft))
         self._restore_attachment(request, draft)
         return obj, None
+
+    def _resolve_draft_conflicts_post(self, request, object_id, draft):
+        obj = self._locked_object(request, object_id)
+        self._validate_draft_target(draft, obj)
+        if obj is None:
+            messages.error(request, "This draft has no canonical version to compare.")
+            return HttpResponseRedirect(self._draft_form_url(request, draft))
+
+        current_payload = self._canonical_payload(request, obj)
+        expected_hash = request.POST.get("_admin_draft_conflict_hash", "")
+        expected_revision = request.POST.get("_admin_draft_revision", "")
+        if expected_hash != payload_digest(current_payload) or expected_revision != str(draft.draft_revision):
+            messages.warning(
+                request,
+                "The current version or draft changed while you were resolving conflicts. "
+                "Review the refreshed comparison.",
+            )
+            return self._conflict_response(request, draft)
+
+        submitted_payload = self._submitted_payload(request, obj, draft)
+        base_snapshot = self._draft_base_snapshot(draft, current_payload)
+        _, current_conflicts = three_way_merge_payload(
+            base_snapshot,
+            current_payload,
+            submitted_payload,
+        )
+        choices = {
+            conflict["path"]: request.POST.get(f"_draft_conflict_choice_{conflict['choice_key']}")
+            for conflict in current_conflicts
+        }
+        if any(value not in {"current", "draft"} for value in choices.values()):
+            messages.error(request, "Choose which value to keep for every conflicting field.")
+            return self._conflict_response(request, draft)
+
+        merged_payload, unresolved = three_way_merge_payload(
+            base_snapshot,
+            current_payload,
+            submitted_payload,
+            choices=choices,
+        )
+        if unresolved:
+            messages.error(request, "Some conflicts remain unresolved. Review the refreshed comparison.")
+            return self._conflict_response(request, draft)
+
+        try:
+            attachment = getattr(draft, "attachment", None)
+            discard_attachment = bool(
+                attachment and choices.get(f"file_fields.{attachment.field_name}") == "current"
+            )
+            rebase_draft(
+                draft,
+                request.user,
+                merged_payload,
+                current_payload,
+                expected_revision=draft.draft_revision,
+                discard_attachment=discard_attachment,
+            )
+        except (AdminDraft.DoesNotExist, DraftRevisionConflict):
+            messages.warning(request, "This draft changed in another session. Review the refreshed comparison.")
+            return self._conflict_response(request, draft)
+        except DraftStateError:
+            messages.error(request, "Draft saving was disabled before the conflicts were resolved.")
+            return HttpResponseRedirect(self._draft_form_url(request, draft))
+
+        messages.success(request, "Conflict choices were applied to your draft. Review it, then click Save to publish.")
+        return HttpResponseRedirect(self._draft_form_url(request, draft))
 
     def _apply_get_draft_context(self, request, context, drafts_enabled, viewing_current):
         draft = self._get_draft(request, context.get("original"))
@@ -237,18 +417,37 @@ class DraftableAdminMixin:
         self._restore_form(context["adminform"].form, draft.payload)
         self._restore_inline_formsets(context.get("inline_admin_formsets", ()), draft.payload)
         context.update(self._draft_context(request, draft, drafts_enabled=drafts_enabled))
+        if request.GET.get("draft_merge") in {"merged", "resolved"}:
+            context["admin_draft_merge_status"] = request.GET["draft_merge"]
         if not drafts_enabled:
             context["admin_draft_persistence_disabled"] = True
             context["admin_form_read_only"] = True
         if request.GET.get("conflict") == "1" and context.get("original") is not None:
-            context["admin_draft_conflicts"] = self._conflict_fields(
-                draft,
-                self._canonical_payload(request, context["original"]),
-                draft.payload,
+            current_payload = self._canonical_payload(request, context["original"])
+            base_snapshot = self._draft_base_snapshot(draft, current_payload)
+            _, conflicts = three_way_merge_payload(
+                base_snapshot,
+                current_payload,
+                self._draft_payload_with_staged_attachment(draft),
+            )
+            context["admin_draft_conflicts"] = self._label_conflicts(
+                request,
+                context["original"],
+                conflicts,
+            )
+            context["admin_draft_conflict_hash"] = payload_digest(current_payload)
+            context["admin_draft_conflict_auto_merge"] = (
+                current_payload != base_snapshot and not conflicts
             )
             context["admin_draft_current_url"] = self._current_admin_url(context["original"])
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        if request.method == "POST":
+            with transaction.atomic(using=router.db_for_write(self.model)):
+                return self._handle_changeform_view(request, object_id, form_url, extra_context)
+        return self._handle_changeform_view(request, object_id, form_url, extra_context)
+
+    def _handle_changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         viewing_current = request.GET.get("view_current") == "1"
         drafts_enabled = AdminDraftConfiguration.get_solo().drafts_enabled
         draft = None
@@ -258,6 +457,8 @@ class DraftableAdminMixin:
                 messages.error(request, "Draft saving is currently disabled. Discard the draft or try again later.")
                 return HttpResponseRedirect(request.get_full_path())
             if draft is not None:
+                if request.POST.get("_resolve_draft_conflicts") == "1":
+                    return self._resolve_draft_conflicts_post(request, object_id, draft)
                 _, conflict_response = self._prepare_draft_post(request, object_id, draft)
                 if conflict_response is not None:
                     return conflict_response

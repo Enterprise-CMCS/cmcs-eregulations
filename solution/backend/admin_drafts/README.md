@@ -11,6 +11,7 @@ action.
   API.
 - Subsequent changes are debounced and saved to the draft only.
 - Internal file bytes remain in `AdminDraftAttachment` until publication.
+- Attachment replacement increments the draft revision, like a form save.
 - An explicit Admin Save runs the normal Admin save lifecycle, then deletes the
   draft and staged attachment after the canonical save succeeds.
 - Discard and expiration delete the draft and staged attachment without
@@ -18,6 +19,24 @@ action.
 - Existing-object drafts are owner-scoped. Superusers may directly edit other
   users' drafts; the owner remains unchanged and `last_saved_by` records the
   editor.
+
+## Conflict resolution
+
+Before publishing an existing-object draft, the Admin compares its base
+snapshot, the latest canonical values, and the draft. Changes to separate
+fields and identical changes merge automatically. When both sides changed a
+field differently, the form shows the original, current, and draft values and
+asks which value to keep. M2M and inline collections are treated as whole-group
+conflicts rather than merged by list position.
+Staged file replacements are compared with the canonical file identity. Choosing
+the saved file discards the staged bytes; choosing the staged file keeps it in
+the draft for the later explicit Save.
+
+Applying choices updates and rebases the draft only; it does not save the
+canonical model. The user must review the rebased form and explicitly click
+Admin Save to publish. Stale autosaves from another tab follow the same
+three-way comparison; overlapping changes pause autosaving until the user
+resolves them.
 
 ## Retention and scheduled cleanup
 

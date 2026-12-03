@@ -29,6 +29,53 @@
             opacity: 0.5;
             pointer-events: none;
         }
+
+        .admin-draft-conflict-panel {
+            margin: 1rem 0;
+            padding: 1rem;
+            border: 1px solid #b45309;
+            border-left-width: 5px;
+            background: #fffbeb;
+        }
+
+        .admin-draft-conflict-panel h2 {
+            margin-top: 0;
+        }
+
+        .admin-draft-conflict-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .admin-draft-conflict-table th,
+        .admin-draft-conflict-table td {
+            padding: 0.6rem;
+            border: 1px solid #d1d5db;
+            text-align: left;
+            vertical-align: center;
+        }
+
+        .admin-draft-conflict-table pre {
+            max-height: 12rem;
+            overflow: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .admin-draft-conflict-choice {
+            display: block;
+            margin-top: 0.5rem;
+        }
+
+        .admin-draft-conflict-summary {
+            margin: 0.75rem 0;
+            overflow-wrap: anywhere;
+        }
+
+        .admin-draft-conflict-actions {
+            margin-top: 1rem !important;
+            padding: 10px 15px !important;
+        }
     </style>
 {% endblock %}
 
@@ -63,13 +110,54 @@
             <li class="warning">Draft saving is currently disabled. You can discard this draft, but changes cannot be saved.</li>
         </ul>
     {% endif %}
+    {% if admin_draft_merge_status %}
+        <ul class="messagelist">
+            {% if admin_draft_merge_status == "resolved" %}
+                <li class="info">Conflict choices were applied to your draft. Review the merged form, then click Save to publish.</li>
+            {% else %}
+                <li class="info">Non-conflicting changes were merged into your draft. Review the merged form, then click Save to publish.</li>
+            {% endif %}
+        </ul>
+    {% endif %}
     {% if admin_draft or admin_draft_pending %}
         {% if admin_draft_conflicts %}
-            <div class="errornote" id="admin-draft-conflicts">
-                <strong>Draft conflicts require review:</strong>
-                {{ admin_draft_conflicts|join:", " }}.
-                <a href="{{ admin_draft_current_url }}" target="_blank" rel="noopener">View current version</a>
-            </div>
+            <section class="admin-draft-conflict-panel" id="admin-draft-conflicts" aria-labelledby="admin-draft-conflict-title">
+                <h2 id="admin-draft-conflict-title">Resolve overlapping changes</h2>
+                <p>These fields changed in both the current version and your draft. Choose which value to keep for each field. Applying choices updates the draft only; click Save afterward to publish.</p>
+                <p><a href="{{ admin_draft_current_url }}" target="_blank" rel="noopener">View the currently saved version</a></p>
+                <table class="admin-draft-conflict-table">
+                    <thead>
+                        <tr><th scope="col">Field</th><th scope="col">Original</th><th scope="col">Currently saved</th><th scope="col">Your draft</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for conflict in admin_draft_conflicts %}
+                            <tr>
+                                <th scope="row">{{ conflict.display_path }}</th>
+                                <td><pre>{{ conflict.base_display }}</pre></td>
+                                <td>
+                                    <pre>{{ conflict.current_display }}</pre>
+                                    <label class="admin-draft-conflict-choice">
+                                        <input type="radio" name="_draft_conflict_choice_{{ conflict.choice_key }}" value="current" required data-admin-draft-conflict-control>
+                                        Use saved value
+                                    </label>
+                                </td>
+                                <td>
+                                    <pre>{{ conflict.draft_display }}</pre>
+                                    <label class="admin-draft-conflict-choice">
+                                        <input type="radio" name="_draft_conflict_choice_{{ conflict.choice_key }}" value="draft" required data-admin-draft-conflict-control>
+                                        Keep my draft value
+                                    </label>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                <button type="submit" class="button admin-draft-conflict-actions" name="_resolve_draft_conflicts" value="1" formnovalidate data-admin-draft-conflict-control>Apply choices to draft</button>
+            </section>
+        {% elif admin_draft_conflict_auto_merge %}
+            <ul class="messagelist">
+                <li class="info">There are no overlapping field changes. Click Save to merge the current version into your draft, review the result, and then click Save again to publish.</li>
+            </ul>
         {% endif %}
         <div
             id="admin-draft-state"
@@ -84,7 +172,12 @@
             data-draft-base-token="{{ admin_draft_base_token|default:'' }}"
             data-login-url="{{ admin_draft_login_url }}"
         ></div>
-        {% if admin_draft %}<input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">{% endif %}
+        {% if admin_draft %}
+            <input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">
+            <input type="hidden" name="_admin_draft_revision" value="{{ admin_draft_revision }}">
+            {% if admin_draft_conflict_hash %}<input type="hidden" name="_admin_draft_conflict_hash" value="{{ admin_draft_conflict_hash }}">{% endif %}
+        {% endif %}
+        <div id="admin-draft-save-conflict-panel" hidden></div>
     {% endif %}
 {% endblock %}
 

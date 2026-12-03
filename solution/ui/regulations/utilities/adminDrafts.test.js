@@ -11,6 +11,7 @@ function createPage() {
             data-draft-discard-url="/admin/drafts/1/discard/"
             data-draft-attachment-url="/admin/drafts/1/attachment/"
         ></div>
+        <div id="admin-draft-save-conflict-panel" hidden></div>
         <form id="publiclink_form" method="post">
             <input name="title" value="Draft title">
             <input name="enabled" type="checkbox" checked>
@@ -54,6 +55,160 @@ describe("admin draft tracker", () => {
         expect(payload.inlines.rows[0]).toEqual({ name: "Inline value" });
         expect(tracker.formPayload().fields.title).toBe("Draft title");
         await vi.waitFor(() => expect(document.querySelector("#admin-draft-status").textContent).toBe("Draft saved"));
+        tracker.destroy();
+    });
+
+    it("auto-merges disjoint stale draft changes and reloads the merged draft", async () => {
+        const state = document.querySelector("#admin-draft-state");
+        state.dataset.draftRevision = "1";
+        const localPayload = {
+            fields: { title: "Local title", enabled: true },
+            inlines: { rows: [{ name: "Inline value" }] },
+        };
+        const latestPayload = {
+            fields: { title: "Draft title", enabled: true, summary: "Remote summary" },
+            inlines: { rows: [{ name: "Inline value" }] },
+        };
+        const mergedPayload = {
+            fields: { title: "Local title", enabled: true, summary: "Remote summary" },
+            inlines: { rows: [{ name: "Inline value" }] },
+        };
+        const assign = vi.fn();
+        const windowObject = {
+            clearTimeout: window.clearTimeout,
+            confirm: window.confirm,
+            location: {
+                href: "http://localhost/admin/resources/publiclink/change/1/",
+                origin: "http://localhost",
+                pathname: "/admin/resources/publiclink/change/1/",
+                search: "",
+                assign,
+            },
+            setTimeout: window.setTimeout,
+            addEventListener: window.addEventListener,
+            removeEventListener: window.removeEventListener,
+        };
+        const fetchFunction = vi.fn()
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 409,
+                json: async () => ({
+                    draft: { id: "draft-1", draft_revision: 2, payload: latestPayload },
+                    base_payload: {
+                        fields: { title: "Draft title", enabled: true },
+                        inlines: { rows: [{ name: "Inline value" }] },
+                    },
+                    local_payload: localPayload,
+                    merged_payload: mergedPayload,
+                    conflicts: [],
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({ id: "draft-1", draft_revision: 3, payload: mergedPayload }),
+            });
+        const tracker = createAdminDraftTracker({ fetchFunction, windowObject });
+        const title = document.querySelector("input[name='title']");
+        title.value = "Local title";
+        title.dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(2));
+
+        const originalRequest = JSON.parse(fetchFunction.mock.calls[0][1].body);
+        const mergedRequest = JSON.parse(fetchFunction.mock.calls[1][1].body);
+        expect(originalRequest.base_payload.fields.title).toBe("Draft title");
+        expect(originalRequest.payload.fields.title).toBe("Local title");
+        expect(mergedRequest.expected_revision).toBe(2);
+        expect(mergedRequest.base_payload.fields.summary).toBe("Remote summary");
+        expect(mergedRequest.payload.fields).toEqual(mergedPayload.fields);
+        await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(
+            "http://localhost/admin/resources/publiclink/change/1/?draft=draft-1&draft_merge=merged",
+        ));
+        tracker.destroy();
+    });
+
+    it("shows overlapping stale-draft changes and submits the user's resolution", async () => {
+        const state = document.querySelector("#admin-draft-state");
+        state.dataset.draftRevision = "1";
+        const latestPayload = { fields: { title: "Latest title", enabled: true } };
+        const localPayload = { fields: { title: "Local title", enabled: true } };
+        const assign = vi.fn();
+        const windowObject = {
+            clearTimeout: window.clearTimeout,
+            confirm: window.confirm,
+            location: {
+                href: "http://localhost/admin/resources/publiclink/change/1/",
+                origin: "http://localhost",
+                pathname: "/admin/resources/publiclink/change/1/",
+                search: "",
+                assign,
+            },
+            setTimeout: window.setTimeout,
+            addEventListener: window.addEventListener,
+            removeEventListener: window.removeEventListener,
+        };
+        const fetchFunction = vi.fn()
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 409,
+                json: async () => ({
+                    draft: { id: "draft-1", draft_revision: 2, payload: latestPayload },
+                    base_payload: { fields: { title: "Base title", enabled: true } },
+                    local_payload: localPayload,
+                    merged_payload: localPayload,
+                    conflicts: [{
+                        path: "fields.title",
+                        display_path: "title",
+                        base: "Base title",
+                        current: "Latest title",
+                        draft: "Local title",
+                        base_present: true,
+                        current_present: true,
+                        draft_present: true,
+                        base_display: "Base title",
+                        current_display: "Latest title",
+                        draft_display: "Local title",
+                    }],
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({ id: "draft-1", draft_revision: 3, payload: latestPayload, resolved: true }),
+            });
+        const tracker = createAdminDraftTracker({ fetchFunction, windowObject });
+        const title = document.querySelector("input[name='title']");
+        title.value = "Local title";
+        title.dispatchEvent(new Event("input", { bubbles: true }));
+        title.dispatchEvent(new Event("change", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+        await vi.waitFor(() => expect(document.querySelector("#admin-draft-save-conflict-panel").hidden).toBe(false));
+        expect(title.disabled).toBe(true);
+        expect(fetchFunction).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(1500);
+        expect(fetchFunction).toHaveBeenCalledTimes(1);
+        const conflictPanel = document.querySelector("#admin-draft-save-conflict-panel");
+        expect(conflictPanel.querySelector("tbody th").textContent).toBe("title");
+        expect(conflictPanel.querySelector("button.button")).not.toBeNull();
+        expect(conflictPanel.querySelector(".submit-row")).toBeNull();
+
+        const latestChoice = document.querySelector(
+            "input[name='_draft_save_conflict_choice_0'][value='current']",
+        );
+        latestChoice.checked = true;
+        latestChoice.dispatchEvent(new Event("change", { bubbles: true }));
+        document.querySelector("#admin-draft-save-conflict-panel button").click();
+
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(2));
+        const resolutionRequest = JSON.parse(fetchFunction.mock.calls[1][1].body);
+        expect(resolutionRequest.expected_revision).toBe(2);
+        expect(resolutionRequest.conflict_choices).toEqual({ "fields.title": "current" });
+        expect(resolutionRequest.payload.fields.title).toBe("Local title");
+        await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(
+            "http://localhost/admin/resources/publiclink/change/1/?draft=draft-1&draft_merge=resolved",
+        ));
         tracker.destroy();
     });
 
@@ -217,7 +372,11 @@ describe("admin draft tracker", () => {
     });
 
     it("uploads a selected file to the draft attachment endpoint immediately", async () => {
-        const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+        const fetchFunction = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ draft_revision: 1 }),
+        });
         const tracker = createAdminDraftTracker({ fetchFunction });
         const file = new File(["draft file"], "draft.txt", { type: "text/plain" });
         const fileInput = document.querySelector("input[name='file_upload']");

@@ -1,11 +1,53 @@
-"""Side-effect-free serialization helpers for draft-capable Admin forms."""
+"""Side-effect-free serialization and merge helpers for Admin drafts."""
 
+import json
 from collections.abc import Mapping
+from copy import deepcopy
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 from uuid import UUID
 
 from django import forms
+
+_MISSING = object()
+
+
+def _payload_values_equal(first, second):
+    if first is _MISSING or second is _MISSING:
+        return first is second
+    if isinstance(first, Mapping) and isinstance(second, Mapping):
+        return first.keys() == second.keys() and all(
+            _payload_values_equal(first[key], second[key]) for key in first
+        )
+    if isinstance(first, (list, tuple)) and isinstance(second, (list, tuple)):
+        return len(first) == len(second) and all(
+            _payload_values_equal(left, right) for left, right in zip(first, second)
+        )
+    if isinstance(first, (int, float, Decimal)) and not isinstance(first, bool) and isinstance(second, str):
+        try:
+            return Decimal(str(first)) == Decimal(second)
+        except InvalidOperation:
+            return False
+    if isinstance(second, (int, float, Decimal)) and not isinstance(second, bool) and isinstance(first, str):
+        try:
+            return Decimal(str(second)) == Decimal(first)
+        except InvalidOperation:
+            return False
+    return first == second
+
+
+def payloads_equal(first, second):
+    """Compare form payload values while tolerating browser numeric strings."""
+
+    return _payload_values_equal(first, second)
+
+
+def _display_conflict_path(path):
+    root, separator, label = path.partition(".")
+    if separator and root in {"fields", "many_to_many", "inlines", "file_fields"}:
+        return label
+    return path
 
 
 def _json_value(value):
@@ -63,6 +105,23 @@ def _serialize_fields(form, data=None, prefix=""):
     return fields, many_to_many
 
 
+def _file_field_values(form):
+    file_fields = {}
+    instance = getattr(form, "instance", None)
+    for name, field in form.fields.items():
+        if not isinstance(field, forms.FileField):
+            continue
+        value = form.initial.get(name)
+        file_name = getattr(value, "name", None) or getattr(instance, "file_name", "") or ""
+        identity = {"name": str(file_name)}
+        if file_name and instance is not None:
+            updated_at = getattr(instance, "updated_at", None)
+            if updated_at:
+                identity["updated_at"] = _json_value(updated_at)
+        file_fields[name] = json.dumps(identity, ensure_ascii=False, sort_keys=True)
+    return file_fields
+
+
 def serialize_form_payload(form, formsets=()):
     """Serialize a bound or unbound form without cleaning or saving it."""
 
@@ -91,26 +150,91 @@ def serialize_form_payload(form, formsets=()):
     payload = {"fields": fields}
     if many_to_many:
         payload["many_to_many"] = many_to_many
+    file_fields = _file_field_values(form)
+    if file_fields:
+        payload["file_fields"] = file_fields
     if inlines:
         payload["inlines"] = inlines
     return payload
 
 
-def payload_diff_paths(first, second, prefix=""):
-    """Return stable field paths whose JSON values differ."""
+def three_way_merge_payload(base, current, draft, choices=None):
+    """Merge disjoint JSON mapping changes and describe values needing a choice.
 
-    if isinstance(first, Mapping) and isinstance(second, Mapping):
-        paths = set()
-        for key in set(first) | set(second):
-            path = f"{prefix}.{key}" if prefix else str(key)
-            paths.update(payload_diff_paths(first.get(key), second.get(key), path))
-        return paths
-    if isinstance(first, list) and isinstance(second, list):
-        paths = set()
-        for index in range(max(len(first), len(second))):
-            path = f"{prefix}.{index}" if prefix else str(index)
-            first_value = first[index] if index < len(first) else None
-            second_value = second[index] if index < len(second) else None
-            paths.update(payload_diff_paths(first_value, second_value, path))
-        return paths
-    return set() if first == second else {prefix or "value"}
+    Lists are treated as atomic values. This avoids positional inline/M2M merges
+    until those collections have stable row/member identity.
+    """
+
+    choices = choices or {}
+    conflicts = []
+
+    def clone(value):
+        return _MISSING if value is _MISSING else deepcopy(value)
+
+    def display(value):
+        if value is _MISSING:
+            return "(not present)"
+        if value is None or value == "":
+            return "(empty)"
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
+        return str(value)
+
+    def merge(base_value, current_value, draft_value, path):
+        if _payload_values_equal(draft_value, base_value):
+            return clone(current_value)
+        if _payload_values_equal(current_value, base_value):
+            return clone(draft_value)
+        if _payload_values_equal(current_value, draft_value):
+            return clone(current_value)
+
+        values = (base_value, current_value, draft_value)
+        if any(isinstance(value, Mapping) for value in values if value is not _MISSING) and all(
+            value is _MISSING or isinstance(value, Mapping) for value in values
+        ):
+            merged = {}
+            keys = set().union(*(value.keys() for value in values if isinstance(value, Mapping)))
+            for key in sorted(keys, key=str):
+                result = merge(
+                    base_value.get(key, _MISSING) if isinstance(base_value, Mapping) else _MISSING,
+                    current_value.get(key, _MISSING) if isinstance(current_value, Mapping) else _MISSING,
+                    draft_value.get(key, _MISSING) if isinstance(draft_value, Mapping) else _MISSING,
+                    f"{path}.{key}" if path else str(key),
+                )
+                if result is not _MISSING:
+                    merged[key] = result
+            return merged
+
+        choice_path = path or "value"
+        selected = choices.get(choice_path)
+        if selected == "current":
+            return clone(current_value)
+        if selected == "draft":
+            return clone(draft_value)
+
+        conflicts.append({
+            "path": path or "value",
+            "display_path": _display_conflict_path(path or "value"),
+            "choice_key": sha256((path or "value").encode("utf-8")).hexdigest()[:16],
+            "base": None if base_value is _MISSING else clone(base_value),
+            "current": None if current_value is _MISSING else clone(current_value),
+            "draft": None if draft_value is _MISSING else clone(draft_value),
+            "base_present": base_value is not _MISSING,
+            "current_present": current_value is not _MISSING,
+            "draft_present": draft_value is not _MISSING,
+            "base_display": display(base_value),
+            "current_display": display(current_value),
+            "draft_display": display(draft_value),
+        })
+        return clone(draft_value)
+
+    merged = merge(base, current, draft, "")
+    conflicts.sort(key=lambda conflict: conflict["path"])
+    return merged, conflicts
+
+
+def payload_digest(payload):
+    """Return a stable digest for optimistic checks of a serialized payload."""
+
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return sha256(serialized.encode("utf-8")).hexdigest()

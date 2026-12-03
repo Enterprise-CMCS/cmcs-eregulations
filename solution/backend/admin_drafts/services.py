@@ -31,6 +31,13 @@ def _target_object_id(target):
     return str(target.pk) if target is not None else None
 
 
+def _preserve_file_baseline(payload, base_snapshot):
+    payload = deepcopy(payload)
+    if "file_fields" in base_snapshot:
+        payload["file_fields"] = deepcopy(base_snapshot["file_fields"])
+    return payload
+
+
 def _expiry_time(now=None):
     now = now or timezone.now()
     return now + timedelta(days=AdminDraftConfiguration.get_solo().retention_days)
@@ -51,6 +58,7 @@ def create_draft(owner, content_type, *, target=None, label="", payload=None, ba
         payload = {}
     if base_snapshot is None:
         base_snapshot = {}
+    payload = _preserve_file_baseline(payload, base_snapshot)
     now = now or timezone.now()
     target_object_id = _target_object_id(target)
     if target_object_id is not None:
@@ -102,13 +110,47 @@ def save_draft(draft, user, payload, *, expected_revision=None, label=None, now=
         raise DraftStateError("Draft payload must be an object.")
 
     now = now or timezone.now()
-    draft.payload = deepcopy(payload)
+    draft.payload = _preserve_file_baseline(payload, draft.base_snapshot)
     draft.draft_revision += 1
     draft.last_saved_by = user
     draft.expires_at = _expiry_time(now)
     if label is not None:
         draft.label = label
     draft.save(update_fields=("payload", "draft_revision", "last_saved_by", "expires_at", "label", "updated_at"))
+    return draft
+
+
+@transaction.atomic
+def rebase_draft(draft, user, payload, base_snapshot, *, expected_revision, discard_attachment=False, now=None):
+    """Store a resolved merge as a draft without publishing the canonical object."""
+
+    _ensure_drafts_enabled()
+    draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
+    if not can_manage_draft(user, draft):
+        raise DraftAccessError("You do not have access to this draft.")
+    if draft.draft_revision != expected_revision:
+        raise DraftRevisionConflict("The draft was changed by another request.")
+    if not isinstance(payload, dict) or not isinstance(base_snapshot, dict):
+        raise DraftStateError("Draft payload and base snapshot must be objects.")
+
+    now = now or timezone.now()
+    draft.payload = _preserve_file_baseline(payload, base_snapshot)
+    draft.base_snapshot = deepcopy(base_snapshot)
+    draft.draft_revision += 1
+    draft.last_saved_by = user
+    draft.expires_at = _expiry_time(now)
+    draft.save(update_fields=(
+        "payload",
+        "base_snapshot",
+        "draft_revision",
+        "last_saved_by",
+        "expires_at",
+        "updated_at",
+    ))
+    if discard_attachment:
+        attachment = getattr(draft, "attachment", None)
+        if attachment is not None:
+            attachment.delete()
     return draft
 
 
@@ -145,7 +187,8 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
     )
     draft.last_saved_by = user
     draft.expires_at = _expiry_time(now)
-    draft.save(update_fields=("last_saved_by", "expires_at", "updated_at"))
+    draft.draft_revision += 1
+    draft.save(update_fields=("draft_revision", "last_saved_by", "expires_at", "updated_at"))
     return attachment
 
 
