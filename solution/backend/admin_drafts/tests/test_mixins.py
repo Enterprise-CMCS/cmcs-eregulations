@@ -77,6 +77,53 @@ def test_mixin_restores_existing_draft_values_without_saving_canonical_object():
 
 
 @pytest.mark.django_db
+def test_existing_draft_remains_readable_when_draft_persistence_is_disabled():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    request = RequestFactory().get(f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/")
+    request.user = user
+    first_response = model_admin.change_view(request, str(configuration.pk))
+    metadata = loads(first_response.context_data["admin_draft_base_token"])
+    draft, _ = create_draft(
+        user,
+        model_admin._draft_content_type(),
+        target=configuration,
+        payload=metadata["base_snapshot"],
+        base_snapshot=metadata["base_snapshot"],
+        label=metadata["label"],
+    )
+    configuration.drafts_enabled = False
+    configuration.save()
+
+    request = RequestFactory().get(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}"
+    )
+    request.user = user
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    assert response.context_data["admin_draft"].pk == draft.pk
+    assert response.context_data["admin_draft_persistence_disabled"] is True
+    assert response.context_data["admin_form_read_only"] is True
+
+
+@pytest.mark.django_db
+def test_disabled_drafts_do_not_create_pending_form_state():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    configuration.drafts_enabled = False
+    configuration.save()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    request = RequestFactory().get("/admin/admin_drafts/admindraftconfiguration/add/")
+    request.user = user
+
+    response = model_admin.add_view(request)
+
+    assert "admin_draft" not in response.context_data
+    assert "admin_draft_pending" not in response.context_data
+
+
+@pytest.mark.django_db
 def test_mixin_reconstructs_new_inline_rows_from_resumed_draft():
     user = get_user_model().objects.create_superuser(username="root")
     model_admin = DraftParentAdmin(get_user_model(), admin.site)

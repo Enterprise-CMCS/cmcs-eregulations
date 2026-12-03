@@ -89,12 +89,14 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     let saveTimer = null;
     let attachmentUpload = null;
     const statusElement = documentObject.querySelector("#admin-draft-status");
+    const persistenceEnabled = state.dataset.draftPersistenceEnabled !== "false";
 
     const setStatus = (status) => {
         state.dataset.draftStatus = status;
         if (statusElement) {
             statusElement.textContent = {
                 "discard-failed": "Draft discard failed",
+                disabled: "Draft saving disabled",
                 "save-failed": "Draft save failed",
                 saved: "Draft saved",
                 "not-saved": "Draft not saved",
@@ -105,7 +107,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         }
     };
 
-    setStatus(state.dataset.draftPending === "true" ? "not-saved" : "saved");
+    setStatus(!persistenceEnabled ? "disabled" : state.dataset.draftPending === "true" ? "not-saved" : "saved");
 
     const applyDraftResult = (result) => {
         state.dataset.draftId = result.id;
@@ -132,6 +134,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     };
 
     const save = ({ keepalive = false, skipAttachment = false } = {}) => {
+        if (!persistenceEnabled) return Promise.resolve(false);
         if (saving) return saving;
         if (!dirty && !keepalive) return Promise.resolve(true);
 
@@ -300,8 +303,10 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         if (documentObject.visibilityState === "hidden") unloadFlush();
     };
 
-    form.addEventListener("input", scheduleSave);
-    form.addEventListener("change", scheduleSave);
+    if (persistenceEnabled) {
+        form.addEventListener("input", scheduleSave);
+        form.addEventListener("change", scheduleSave);
+    }
     const discardButton = documentObject.querySelector("#admin-draft-discard");
     const handleDiscardClick = (event) => {
         event.preventDefault();
@@ -310,22 +315,28 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     discardButton?.addEventListener("click", handleDiscardClick);
     const fileInput = form.querySelector("input[type='file'][name]");
     const handleFileChange = () => uploadAttachment(fileInput).catch(() => undefined);
-    fileInput?.addEventListener("change", handleFileChange);
-    documentObject.addEventListener("click", handleClick);
-    documentObject.addEventListener("visibilitychange", handleVisibilityChange);
-    windowObject.addEventListener("pagehide", unloadFlush);
-    windowObject.addEventListener("beforeunload", unloadFlush);
+    if (persistenceEnabled) {
+        fileInput?.addEventListener("change", handleFileChange);
+        documentObject.addEventListener("click", handleClick);
+        documentObject.addEventListener("visibilitychange", handleVisibilityChange);
+        windowObject.addEventListener("pagehide", unloadFlush);
+        windowObject.addEventListener("beforeunload", unloadFlush);
+    }
 
     const destroy = () => {
         windowObject.clearTimeout(saveTimer);
-        form.removeEventListener("input", scheduleSave);
-        form.removeEventListener("change", scheduleSave);
+        if (persistenceEnabled) {
+            form.removeEventListener("input", scheduleSave);
+            form.removeEventListener("change", scheduleSave);
+        }
         discardButton?.removeEventListener("click", handleDiscardClick);
-        fileInput?.removeEventListener("change", handleFileChange);
-        documentObject.removeEventListener("click", handleClick);
-        documentObject.removeEventListener("visibilitychange", handleVisibilityChange);
-        windowObject.removeEventListener("pagehide", unloadFlush);
-        windowObject.removeEventListener("beforeunload", unloadFlush);
+        if (persistenceEnabled) {
+            fileInput?.removeEventListener("change", handleFileChange);
+            documentObject.removeEventListener("click", handleClick);
+            documentObject.removeEventListener("visibilitychange", handleVisibilityChange);
+            windowObject.removeEventListener("pagehide", unloadFlush);
+            windowObject.removeEventListener("beforeunload", unloadFlush);
+        }
     };
 
     return { destroy, discard, flush, formPayload: () => formPayload(form), scheduleSave };

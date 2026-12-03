@@ -67,6 +67,34 @@ def test_explicit_admin_save_publishes_draft():
 
 
 @pytest.mark.django_db
+def test_explicit_admin_save_is_blocked_when_draft_persistence_is_disabled():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    draft = _create_existing_draft(model_admin, user, configuration)
+    configuration.drafts_enabled = False
+    configuration.save()
+
+    request = _request(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}",
+        user,
+        {
+            "drafts_enabled": "on",
+            "retention_days": "120",
+            "max_attachment_size_mb": "10",
+            "_save": "Save",
+            "_admin_draft_id": str(draft.pk),
+        },
+    )
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    configuration.refresh_from_db()
+    assert response.status_code == 302
+    assert configuration.retention_days == 90
+    assert AdminDraft.objects.filter(pk=draft.pk).exists()
+
+
+@pytest.mark.django_db
 def test_canonical_change_conflict_blocks_publication_and_preserves_newer_value():
     user = get_user_model().objects.create_superuser(username="root")
     configuration = AdminDraftConfiguration.get_solo()

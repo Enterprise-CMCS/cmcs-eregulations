@@ -96,6 +96,21 @@ describe("admin draft tracker", () => {
         tracker.destroy();
     });
 
+    it("does not start persistence when draft saving is disabled", async () => {
+        const state = document.querySelector("#admin-draft-state");
+        state.dataset.draftPersistenceEnabled = "false";
+        const fetchFunction = vi.fn();
+        const tracker = createAdminDraftTracker({ fetchFunction });
+
+        expect(document.querySelector("#admin-draft-status").textContent).toBe("Draft saving disabled");
+        document.querySelector("input[name='title']").dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+
+        await Promise.resolve();
+        expect(fetchFunction).not.toHaveBeenCalled();
+        tracker.destroy();
+    });
+
     it("waits for a successful draft save before following an internal link", async () => {
         const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ draft_revision: 1 }) });
         const link = document.createElement("a");

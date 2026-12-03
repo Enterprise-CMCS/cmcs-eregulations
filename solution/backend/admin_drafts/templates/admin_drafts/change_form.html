@@ -36,7 +36,7 @@
     {% if not is_popup %}
         {% if admin_draft or admin_draft_pending %}
             <ul class="object-tools">
-                <li><span id="admin-draft-status" role="status" aria-live="polite">{% if admin_draft %}Draft saved{% else %}Draft not saved{% endif %}</span></li>
+                <li><span id="admin-draft-status" role="status" aria-live="polite">{% if admin_draft_persistence_disabled %}Draft saving disabled{% elif admin_draft %}Draft saved{% else %}Draft not saved{% endif %}</span></li>
                 <li><a href="#" id="admin-draft-discard"{% if admin_draft_pending %} aria-disabled="true" class="admin-draft-disabled" tabindex="-1"{% endif %}>Discard draft</a></li>
                 {% if change %}{% change_form_object_tools %}{% endif %}
             </ul>
@@ -58,6 +58,11 @@
             </li>
         </ul>
     {% endif %}
+    {% if admin_draft_persistence_disabled %}
+        <ul class="messagelist">
+            <li class="warning">Draft saving is currently disabled. You can discard this draft, but changes cannot be saved.</li>
+        </ul>
+    {% endif %}
     {% if admin_draft or admin_draft_pending %}
         {% if admin_draft_conflicts %}
             <div class="errornote" id="admin-draft-conflicts">
@@ -70,6 +75,7 @@
             id="admin-draft-state"
             data-draft-id="{{ admin_draft_id|default:'' }}"
             data-draft-pending="{{ admin_draft_pending|yesno:'true,false' }}"
+            data-draft-persistence-enabled="{{ admin_draft_persistence_enabled|yesno:'true,false' }}"
             data-draft-revision="{{ admin_draft_revision|default:'0' }}"
             data-draft-detail-url="{{ admin_draft_detail_url|default:'' }}"
             data-draft-save-url="{{ admin_draft_save_url|default:'' }}"
@@ -85,7 +91,7 @@
 
 {% block admin_change_form_document_ready %}
     {{ block.super }}
-    {% if admin_view_current %}
+    {% if admin_form_read_only %}
         <script>
             const currentForm = document.querySelector("#content-main form");
             document.querySelectorAll(

@@ -75,8 +75,6 @@ class DraftableAdminMixin:
                 cls._restore_form(child_form, {"fields": row})
 
     def _get_draft(self, request, obj):
-        if not AdminDraftConfiguration.get_solo().drafts_enabled:
-            return None
         if request.GET.get("view_current") == "1":
             return None
 
@@ -124,6 +122,7 @@ class DraftableAdminMixin:
             "admin_draft_pending": True,
             "admin_draft_create_url": reverse("admin_drafts:create"),
             "admin_draft_base_token": base_token,
+            "admin_draft_persistence_enabled": True,
         }
 
     def _snapshot_request(self, request):
@@ -202,10 +201,14 @@ class DraftableAdminMixin:
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         viewing_current = request.GET.get("view_current") == "1"
+        drafts_enabled = AdminDraftConfiguration.get_solo().drafts_enabled
         draft = None
         obj = None
         if request.method == "POST":
             draft = self._get_requested_draft(request)
+            if draft is not None and not drafts_enabled:
+                messages.error(request, "Draft saving is currently disabled. Discard the draft or try again later.")
+                return HttpResponseRedirect(request.get_full_path())
             if draft is not None:
                 obj = self.get_object(request, unquote(object_id)) if object_id is not None else None
                 self._validate_draft_target(draft, obj)
@@ -236,14 +239,14 @@ class DraftableAdminMixin:
             context.get("original"),
         )
         if draft is None:
-            if not viewing_current:
+            if not viewing_current and drafts_enabled:
                 context.update(self._pending_draft_context(
                     request,
                     context.get("original"),
                     context["adminform"].form,
                     context.get("inline_admin_formsets", ()),
                 ))
-            else:
+            elif viewing_current:
                 current_draft = self._find_existing_draft(request, context.get("original"))
                 context.update({
                     "admin_view_current": True,
@@ -254,11 +257,17 @@ class DraftableAdminMixin:
                     ),
                     "admin_view_current_object_type": self.model._meta.verbose_name,
                 })
+                context["admin_form_read_only"] = True
+            elif not drafts_enabled:
+                context["admin_form_read_only"] = True
             return response
 
         self._restore_form(context["adminform"].form, draft.payload)
         self._restore_inline_formsets(context.get("inline_admin_formsets", ()), draft.payload)
-        context.update(self._draft_context(request, draft))
+        context.update(self._draft_context(request, draft, drafts_enabled=drafts_enabled))
+        if not drafts_enabled:
+            context["admin_draft_persistence_disabled"] = True
+            context["admin_form_read_only"] = True
         if request.GET.get("conflict") == "1" and context.get("original") is not None:
             context["admin_draft_conflicts"] = self._conflict_fields(
                 draft,
@@ -268,7 +277,7 @@ class DraftableAdminMixin:
             context["admin_draft_current_url"] = self._current_admin_url(context["original"])
         return response
 
-    def _draft_context(self, request, draft):
+    def _draft_context(self, request, draft, *, drafts_enabled=True):
         return {
             "admin_draft": draft,
             "admin_draft_id": str(draft.pk),
@@ -278,4 +287,5 @@ class DraftableAdminMixin:
             "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
             "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
             "admin_draft_login_url": admin_login_path(request),
+            "admin_draft_persistence_enabled": drafts_enabled,
         }
