@@ -153,25 +153,33 @@ def publish_draft(draft, user, *, target=None):
     return None
 
 
-@transaction.atomic
 def expire_drafts(*, now=None, batch_size=100):
     """Delete due drafts in bounded, idempotent batches."""
+
+    if batch_size <= 0:
+        raise ValueError("batch_size must be greater than zero")
 
     now = now or timezone.now()
     total = 0
     while True:
-        draft_ids = list(
-            AdminDraft.objects.filter(
+        with transaction.atomic():
+            draft_ids = list(
+                AdminDraft.objects.filter(
+                    expires_at__isnull=False,
+                    expires_at__lte=now,
+                ).values_list("pk", flat=True)[:batch_size]
+            )
+            if not draft_ids:
+                return total
+
+            drafts = AdminDraft.objects.filter(
+                pk__in=draft_ids,
                 expires_at__isnull=False,
                 expires_at__lte=now,
-            ).values_list("pk", flat=True)[:batch_size]
-        )
-        if not draft_ids:
-            return total
-
-        drafts = AdminDraft.objects.filter(pk__in=draft_ids)
-        total += drafts.count()
-        drafts.delete()
+            )
+            deleted_count = drafts.count()
+            drafts.delete()
+            total += deleted_count
 
 
 @transaction.atomic

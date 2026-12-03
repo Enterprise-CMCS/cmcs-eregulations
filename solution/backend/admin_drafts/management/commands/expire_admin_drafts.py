@@ -1,4 +1,4 @@
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from admin_drafts.services import expire_drafts
 
@@ -10,5 +10,8 @@ class Command(BaseCommand):
         parser.add_argument("--batch-size", type=int, default=100)
 
     def handle(self, *args, **options):
-        count = expire_drafts(batch_size=options["batch_size"])
+        batch_size = options["batch_size"]
+        if batch_size <= 0:
+            raise CommandError("--batch-size must be greater than zero")
+        count = expire_drafts(batch_size=batch_size)
         self.stdout.write(self.style.SUCCESS(f"Deleted {count} Admin draft(s)."))
