@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .models import AdminDraft, AdminDraftAttachment, AdminDraftConfiguration
@@ -63,17 +63,30 @@ def create_draft(owner, content_type, *, target=None, label="", payload=None, ba
         if existing:
             return existing, False
 
-    draft = AdminDraft.objects.create(
-        owner=owner,
-        content_type=content_type,
-        target_object_id=target_object_id,
-        label=label,
-        payload=deepcopy(payload),
-        base_snapshot=deepcopy(base_snapshot),
-        base_revision=payload_revision(base_snapshot),
-        last_saved_by=owner,
-        expires_at=_expiry_time(now),
-    )
+    try:
+        with transaction.atomic():
+            draft = AdminDraft.objects.create(
+                owner=owner,
+                content_type=content_type,
+                target_object_id=target_object_id,
+                label=label,
+                payload=deepcopy(payload),
+                base_snapshot=deepcopy(base_snapshot),
+                base_revision=payload_revision(base_snapshot),
+                last_saved_by=owner,
+                expires_at=_expiry_time(now),
+            )
+    except IntegrityError:
+        if target_object_id is None:
+            raise
+        existing = AdminDraft.objects.select_for_update().filter(
+            owner=owner,
+            content_type=content_type,
+            target_object_id=target_object_id,
+        ).first()
+        if existing is None:
+            raise
+        return existing, False
     return draft, True
 
 

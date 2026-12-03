@@ -111,6 +111,29 @@ describe("admin draft tracker", () => {
         tracker.destroy();
     });
 
+    it("does not silently overwrite an existing draft from a pending tab", async () => {
+        const state = document.querySelector("#admin-draft-state");
+        delete state.dataset.draftSaveUrl;
+        state.dataset.draftCreateUrl = "/admin/drafts/create/";
+        state.dataset.draftBaseToken = "signed-base-token";
+        state.dataset.draftPending = "true";
+        const fetchFunction = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 409,
+            json: async () => ({ detail: "A draft already exists." }),
+        });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        document.querySelector("input[name='title']").dispatchEvent(new Event("input", { bubbles: true }));
+
+        vi.advanceTimersByTime(750);
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(document.querySelector("#admin-draft-status").textContent).toBe(
+            "A draft already exists; reload this page to continue.",
+        ));
+        expect(state.dataset.draftId).toBeUndefined();
+        tracker.destroy();
+    });
+
     it("waits for a successful draft save before following an internal link", async () => {
         const fetchFunction = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ draft_revision: 1 }) });
         const link = document.createElement("a");

@@ -97,6 +97,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
             statusElement.textContent = {
                 "discard-failed": "Draft discard failed",
                 disabled: "Draft saving disabled",
+                "create-conflict": "A draft already exists; reload this page to continue.",
                 "save-failed": "Draft save failed",
                 saved: "Draft saved",
                 "not-saved": "Draft not saved",
@@ -135,6 +136,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
 
     const save = ({ keepalive = false, skipAttachment = false } = {}) => {
         if (!persistenceEnabled) return Promise.resolve(false);
+        if (state.dataset.draftCreateConflict === "true") return Promise.resolve(false);
         if (saving) return saving;
         if (!dirty && !keepalive) return Promise.resolve(true);
 
@@ -163,6 +165,11 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
                     reauthenticate();
                     throw new Error("Admin session expired.");
                 }
+                if (response.status === 409) {
+                    state.dataset.draftCreateConflict = "true";
+                    setStatus("create-conflict");
+                    return { draftCreateConflict: true };
+                }
                 if (!response.ok) throw new Error(`Draft creation failed: ${response.status}`);
                 applyDraftResult(await response.json());
                 dirty = false;
@@ -183,6 +190,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         };
         saving = saveRequest().then(async (response) => {
             if (response?.draftCreated) return true;
+            if (response?.draftCreateConflict) return false;
             if (response.status === 401) {
                 reauthenticate();
                 throw new Error("Admin session expired.");

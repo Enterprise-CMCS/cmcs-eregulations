@@ -10,6 +10,7 @@ from django.views.decorators.http import require_GET, require_POST
 from .auth import admin_reauthentication_url
 from .mixins import DraftableAdminMixin
 from .models import AdminDraft
+from .navigation import draft_resume_url
 from .services import (
     DraftAccessError,
     DraftRevisionConflict,
@@ -88,8 +89,11 @@ def draft_create(request):
             raise DraftAccessError("This Admin form does not support drafts.")
         target_object_id = metadata.get("target_object_id")
         target = model_admin.get_object(request, target_object_id) if target_object_id else None
-        if target_object_id and not model_admin.has_change_permission(request, target):
-            raise DraftAccessError("You do not have permission to draft this object.")
+        if target_object_id:
+            if target is None:
+                return JsonResponse({"detail": "The target object no longer exists."}, status=404)
+            if not model_admin.has_change_permission(request, target):
+                raise DraftAccessError("You do not have permission to draft this object.")
         if not target_object_id and not model_admin.has_add_permission(request):
             raise DraftAccessError("You do not have permission to draft this object.")
         draft, created = create_draft(
@@ -106,7 +110,13 @@ def draft_create(request):
         return JsonResponse({"detail": str(exc)}, status=403)
     except DraftStateError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
-    return JsonResponse(_draft_data(draft), status=201 if created else 200)
+    if not created:
+        return JsonResponse({
+            "detail": "A draft already exists for this object.",
+            "draft": _draft_data(draft),
+            "resume_url": draft_resume_url(draft),
+        }, status=409)
+    return JsonResponse(_draft_data(draft), status=201)
 
 
 @require_GET

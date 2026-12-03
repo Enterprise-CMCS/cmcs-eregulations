@@ -67,6 +67,60 @@ def test_draft_create_endpoint_creates_first_draft_on_change():
 
 
 @pytest.mark.django_db
+def test_draft_create_endpoint_rejects_duplicate_existing_target_without_overwriting():
+    user = get_user_model().objects.create_superuser(username="root")
+    target = PublicLink.objects.create(title="Current")
+    content_type = ContentType.objects.get_for_model(PublicLink)
+    existing, _ = create_draft(
+        user,
+        content_type,
+        target=target,
+        payload={"fields": {"title": "Existing draft"}},
+    )
+    token = dumps({
+        "base_snapshot": {"fields": {"title": "Current"}},
+        "content_type_id": content_type.pk,
+        "label": str(target),
+        "target_object_id": str(target.pk),
+    })
+    client = Client()
+    _login(client, user)
+
+    response = client.post(
+        reverse("admin_drafts:create"),
+        data=json.dumps({"base_token": token, "payload": {"fields": {"title": "Lost"}}}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 409
+    assert response.json()["draft"]["id"] == str(existing.pk)
+    existing.refresh_from_db()
+    assert existing.payload == {"fields": {"title": "Existing draft"}}
+
+
+@pytest.mark.django_db
+def test_draft_create_endpoint_rejects_missing_existing_target():
+    user = get_user_model().objects.create_superuser(username="root")
+    content_type = ContentType.objects.get_for_model(PublicLink)
+    token = dumps({
+        "base_snapshot": {"fields": {"title": "Missing"}},
+        "content_type_id": content_type.pk,
+        "label": "Missing Public Link",
+        "target_object_id": "999999",
+    })
+    client = Client()
+    _login(client, user)
+
+    response = client.post(
+        reverse("admin_drafts:create"),
+        data=json.dumps({"base_token": token, "payload": {"fields": {"title": "Changed"}}}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
 def test_superuser_can_list_other_users_drafts(users, draft):
     client = Client()
     _login(client, users[2])
