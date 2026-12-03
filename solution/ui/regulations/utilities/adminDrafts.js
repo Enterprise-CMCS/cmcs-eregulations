@@ -89,6 +89,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     let saveTimer = null;
     let attachmentUpload = null;
     const statusElement = documentObject.querySelector("#admin-draft-status");
+    const discardButton = documentObject.querySelector("#admin-draft-discard");
     const persistenceEnabled = state.dataset.draftPersistenceEnabled !== "false";
 
     const setStatus = (status) => {
@@ -314,7 +315,6 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         form.addEventListener("input", scheduleSave);
         form.addEventListener("change", scheduleSave);
     }
-    const discardButton = documentObject.querySelector("#admin-draft-discard");
     const handleDiscardClick = (event) => {
         event.preventDefault();
         discard();
