@@ -77,6 +77,39 @@ def test_mixin_restores_existing_draft_values_without_saving_canonical_object():
 
 
 @pytest.mark.django_db
+def test_mixin_displays_corrupt_draft_as_read_only_instead_of_failing_to_render():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    first_request = RequestFactory().get(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/"
+    )
+    first_request.user = user
+    metadata = loads(model_admin.change_view(first_request, str(configuration.pk)).context_data[
+        "admin_draft_base_token"
+    ])
+    draft, _ = create_draft(
+        user,
+        model_admin._draft_content_type(),
+        target=configuration,
+        payload={"fields": []},
+        base_snapshot=metadata["base_snapshot"],
+        label=metadata["label"],
+    )
+
+    request = RequestFactory().get(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}"
+    )
+    request.user = user
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    assert response.context_data["admin_draft_payload_invalid"] is True
+    assert response.context_data["admin_form_read_only"] is True
+    response.render()
+    assert "Discard it to start a new draft" in response.content.decode()
+
+
+@pytest.mark.django_db
 def test_existing_draft_remains_readable_when_draft_persistence_is_disabled():
     user = get_user_model().objects.create_superuser(username="root")
     configuration = AdminDraftConfiguration.get_solo()

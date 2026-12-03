@@ -33,17 +33,6 @@ def _login(client, user):
 
 
 @pytest.mark.django_db
-def test_draft_list_is_owner_scoped_for_staff_users(users, draft):
-    client = Client()
-    _login(client, users[0])
-
-    response = client.get(reverse("admin_drafts:list"))
-
-    assert response.status_code == 200
-    assert [item["id"] for item in response.json()["drafts"]] == [str(draft.pk)]
-
-
-@pytest.mark.django_db
 def test_draft_create_endpoint_creates_first_draft_on_change():
     user = get_user_model().objects.create_superuser(username="root")
     token = dumps({
@@ -121,14 +110,26 @@ def test_draft_create_endpoint_rejects_missing_existing_target():
 
 
 @pytest.mark.django_db
-def test_superuser_can_list_other_users_drafts(users, draft):
+def test_draft_create_rejects_malformed_nested_payload():
+    user = get_user_model().objects.create_superuser(username="root")
+    content_type = ContentType.objects.get_for_model(PublicLink)
+    token = dumps({
+        "base_snapshot": {"fields": {"title": ""}},
+        "content_type_id": content_type.pk,
+        "label": "New Public Link",
+        "target_object_id": None,
+    })
     client = Client()
-    _login(client, users[2])
+    _login(client, user)
 
-    response = client.get(reverse("admin_drafts:list"))
+    response = client.post(
+        reverse("admin_drafts:create"),
+        data=json.dumps({"base_token": token, "payload": {"fields": []}}),
+        content_type="application/json",
+    )
 
-    assert response.status_code == 200
-    assert response.json()["drafts"][0]["id"] == str(draft.pk)
+    assert response.status_code == 400
+    assert not AdminDraft.objects.filter(owner=user).exists()
 
 
 @pytest.mark.django_db
@@ -149,6 +150,46 @@ def test_draft_save_requires_csrf_and_updates_payload(users, draft):
     assert response.json()["draft_revision"] == 1
     draft.refresh_from_db()
     assert draft.payload == body["payload"]
+
+
+@pytest.mark.parametrize("revision_input", ["missing", None, True, "0", -1])
+@pytest.mark.django_db
+def test_draft_save_requires_non_negative_integer_revision(users, draft, revision_input):
+    client = Client()
+    _login(client, users[0])
+    body = {
+        "base_payload": {"fields": {"title": "Draft"}},
+        "payload": {"fields": {"title": "Updated"}},
+    }
+    if revision_input != "missing":
+        body["expected_revision"] = revision_input
+
+    response = client.post(
+        reverse("admin_drafts:save", args=[draft.pk]),
+        data=json.dumps(body),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    draft.refresh_from_db()
+    assert draft.draft_revision == 0
+    assert draft.payload == {"fields": {"title": "Draft"}}
+
+
+@pytest.mark.django_db
+def test_draft_save_rejects_malformed_nested_payload_without_mutating(users, draft):
+    client = Client()
+    _login(client, users[0])
+
+    response = client.post(
+        reverse("admin_drafts:save", args=[draft.pk]),
+        data=json.dumps({"expected_revision": 0, "payload": {"fields": []}}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    draft.refresh_from_db()
+    assert draft.payload == {"fields": {"title": "Draft"}}
 
 
 @pytest.mark.django_db
@@ -285,22 +326,20 @@ def test_disabled_configuration_blocks_draft_save(users, draft):
 
 
 @pytest.mark.django_db
-def test_other_user_cannot_retrieve_or_discard_draft(users, draft):
+def test_other_user_cannot_discard_draft(users, draft):
     client = Client()
     _login(client, users[1])
 
-    detail = client.get(reverse("admin_drafts:detail", args=[draft.pk]))
     discard = client.post(reverse("admin_drafts:discard", args=[draft.pk]))
 
-    assert detail.status_code == 403
     assert discard.status_code == 403
 
 
 @pytest.mark.django_db
-def test_unauthenticated_draft_requests_return_json_401(draft):
+def test_unauthenticated_draft_discard_returns_json_401(draft):
     client = Client()
 
-    response = client.get(reverse("admin_drafts:detail", args=[draft.pk]))
+    response = client.post(reverse("admin_drafts:discard", args=[draft.pk]))
 
     assert response.status_code == 401
     assert response.json()["detail"] == "Authentication is required."

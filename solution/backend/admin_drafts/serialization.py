@@ -50,6 +50,32 @@ def _display_conflict_path(path):
     return path
 
 
+def validate_draft_payload(payload):
+    """Reject malformed serialized form sections before storing or restoring them."""
+
+    if not isinstance(payload, Mapping):
+        raise ValueError("Draft payload must be an object.")
+    if set(payload) - {"fields", "many_to_many", "inlines", "file_fields"}:
+        raise ValueError("Draft payload contains an unsupported section.")
+
+    for section in ("fields", "many_to_many", "file_fields", "inlines"):
+        if section in payload and not isinstance(payload[section], Mapping):
+            raise ValueError(f"Draft payload section '{section}' must be an object.")
+
+    for values in payload.get("many_to_many", {}).values():
+        if not isinstance(values, list):
+            raise ValueError("Draft multiple-selection values must be arrays.")
+
+    for rows in payload.get("inlines", {}).values():
+        if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
+            raise ValueError("Draft inline groups must contain arrays of objects.")
+
+    if any(not isinstance(value, str) for value in payload.get("file_fields", {}).values()):
+        raise ValueError("Draft file identities must be strings.")
+
+    return payload
+
+
 def _json_value(value):
     if isinstance(value, (date, datetime)):
         return value.isoformat()

@@ -31,12 +31,23 @@ conflicts rather than merged by list position.
 Staged file replacements are compared with the canonical file identity. Choosing
 the saved file discards the staged bytes; choosing the staged file keeps it in
 the draft for the later explicit Save.
+Attachment uploads also include the draft revision and staged-file identity. If
+another session replaces that staged file first, the upload is rejected and the
+user can keep the newer file or explicitly replace it with their selection.
+An upload failure stays visible with retry/discard choices. Form fields can still
+autosave, but controlled navigation and Admin Save remain blocked until the
+selected file is staged successfully or explicitly discarded.
 
 Applying choices updates and rebases the draft only; it does not save the
 canonical model. The user must review the rebased form and explicitly click
 Admin Save to publish. Stale autosaves from another tab follow the same
 three-way comparison; overlapping changes pause autosaving until the user
 resolves them.
+
+Draft API payloads validate their form-section structure. A malformed existing
+draft is shown read-only with a discard option rather than failing during form
+restoration. Draft-save requests must include a non-negative integer revision;
+missing, boolean, string, and negative revisions are rejected.
 
 ## Retention and scheduled cleanup
 

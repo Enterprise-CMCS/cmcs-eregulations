@@ -17,8 +17,20 @@ from django.utils.text import capfirst
 
 from .auth import admin_login_path
 from .models import AdminDraft, AdminDraftConfiguration
-from .serialization import payload_digest, serialize_form_payload, three_way_merge_payload
-from .services import DraftRevisionConflict, DraftStateError, can_manage_draft, publish_draft, rebase_draft
+from .serialization import (
+    payload_digest,
+    serialize_form_payload,
+    three_way_merge_payload,
+    validate_draft_payload,
+)
+from .services import (
+    DraftRevisionConflict,
+    DraftStateError,
+    attachment_snapshot,
+    can_manage_draft,
+    publish_draft,
+    rebase_draft,
+)
 
 
 class DraftableAdminMixin:
@@ -414,6 +426,15 @@ class DraftableAdminMixin:
                 })
             return
 
+        try:
+            validate_draft_payload(draft.payload)
+            validate_draft_payload(draft.base_snapshot)
+        except ValueError:
+            context.update(self._draft_context(request, draft, drafts_enabled=drafts_enabled))
+            context["admin_draft_payload_invalid"] = True
+            context["admin_form_read_only"] = True
+            return
+
         self._restore_form(context["adminform"].form, draft.payload)
         self._restore_inline_formsets(context.get("inline_admin_formsets", ()), draft.payload)
         context.update(self._draft_context(request, draft, drafts_enabled=drafts_enabled))
@@ -457,6 +478,11 @@ class DraftableAdminMixin:
                 messages.error(request, "Draft saving is currently disabled. Discard the draft or try again later.")
                 return HttpResponseRedirect(request.get_full_path())
             if draft is not None:
+                try:
+                    validate_draft_payload(draft.payload)
+                    validate_draft_payload(draft.base_snapshot)
+                except ValueError:
+                    return HttpResponseRedirect(self._draft_form_url(request, draft))
                 if request.POST.get("_resolve_draft_conflicts") == "1":
                     return self._resolve_draft_conflicts_post(request, object_id, draft)
                 _, conflict_response = self._prepare_draft_post(request, object_id, draft)
@@ -467,7 +493,7 @@ class DraftableAdminMixin:
         if request.method == "POST" and draft is not None:
             saved_object = getattr(request, "_admin_draft_saved_object", None)
             if response.status_code in {301, 302, 303, 307, 308} and saved_object is not None:
-                publish_draft(draft, request.user, target=saved_object)
+                publish_draft(draft, request.user)
             if hasattr(response, "context_data"):
                 response.context_data.update(self._draft_context(request, draft))
             return response
@@ -486,6 +512,7 @@ class DraftableAdminMixin:
             "admin_draft_save_url": reverse("admin_drafts:save", args=[draft.pk]),
             "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
             "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),
+            "admin_draft_attachment": json.dumps(attachment_snapshot(draft)),
             "admin_draft_login_url": admin_login_path(request),
             "admin_draft_persistence_enabled": drafts_enabled,
         }

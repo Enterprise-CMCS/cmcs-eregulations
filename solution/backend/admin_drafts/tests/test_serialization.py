@@ -2,12 +2,19 @@ import json
 from datetime import datetime
 from types import SimpleNamespace
 
+import pytest
 from django import forms
 from django.forms import formset_factory
 from django.http import QueryDict
 
 from admin_drafts.models import AdminDraft
-from admin_drafts.serialization import payload_digest, payloads_equal, serialize_form_payload, three_way_merge_payload
+from admin_drafts.serialization import (
+    payload_digest,
+    payloads_equal,
+    serialize_form_payload,
+    three_way_merge_payload,
+    validate_draft_payload,
+)
 
 
 class ExampleForm(forms.Form):
@@ -152,6 +159,28 @@ def test_file_field_snapshot_uses_file_name_and_canonical_update_time():
         "name": "policy.pdf",
         "updated_at": "2026-12-03T10:30:00",
     }
+
+
+@pytest.mark.parametrize("payload", [
+    {"fields": []},
+    {"many_to_many": {"subjects": "1"}},
+    {"inlines": {"rows": [{"name": "one"}, None]}},
+    {"file_fields": {"file_upload": {"name": "policy.pdf"}}},
+    {"unsupported": {}},
+])
+def test_validate_draft_payload_rejects_malformed_sections(payload):
+    with pytest.raises(ValueError):
+        validate_draft_payload(payload)
+
+
+def test_validate_draft_payload_accepts_empty_multiple_select_and_inline_rows():
+    payload = {
+        "fields": {"title": "Draft"},
+        "many_to_many": {"subjects": []},
+        "inlines": {"rows": []},
+    }
+
+    assert validate_draft_payload(payload) is payload
 
 
 def test_staged_file_and_canonical_file_change_is_a_single_conflict():

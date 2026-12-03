@@ -110,6 +110,11 @@
             <li class="warning">Draft saving is currently disabled. You can discard this draft, but changes cannot be saved.</li>
         </ul>
     {% endif %}
+    {% if admin_draft_payload_invalid %}
+        <ul class="messagelist">
+            <li class="error">This draft cannot be restored because its saved form data is invalid. Discard it to start a new draft.</li>
+        </ul>
+    {% endif %}
     {% if admin_draft_merge_status %}
         <ul class="messagelist">
             {% if admin_draft_merge_status == "resolved" %}
@@ -165,6 +170,7 @@
             data-draft-pending="{{ admin_draft_pending|yesno:'true,false' }}"
             data-draft-persistence-enabled="{{ admin_draft_persistence_enabled|yesno:'true,false' }}"
             data-draft-revision="{{ admin_draft_revision|default:'0' }}"
+            data-draft-attachment="{{ admin_draft_attachment|default:'null' }}"
             data-draft-save-url="{{ admin_draft_save_url|default:'' }}"
             data-draft-discard-url="{{ admin_draft_discard_url|default:'' }}"
             data-draft-attachment-url="{{ admin_draft_attachment_url|default:'' }}"
@@ -178,6 +184,8 @@
             {% if admin_draft_conflict_hash %}<input type="hidden" name="_admin_draft_conflict_hash" value="{{ admin_draft_conflict_hash }}">{% endif %}
         {% endif %}
         <div id="admin-draft-save-conflict-panel" hidden></div>
+        <div id="admin-draft-attachment-conflict-panel" hidden></div>
+        <div id="admin-draft-attachment-error-panel" hidden></div>
     {% endif %}
 {% endblock %}
 

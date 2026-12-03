@@ -124,7 +124,7 @@ def test_non_owner_cannot_save_or_discard_draft(users, content_type):
     draft, _ = create_draft(owner, content_type)
 
     with pytest.raises(DraftAccessError):
-        save_draft(draft, other, {})
+        save_draft(draft, other, {}, expected_revision=0)
     with pytest.raises(DraftAccessError):
         discard_draft(draft, other)
 
@@ -134,7 +134,7 @@ def test_superuser_can_edit_another_users_draft(users, content_type):
     owner, _, superuser = users
     draft, _ = create_draft(owner, content_type)
 
-    saved = save_draft(draft, superuser, {"fields": {"title": "Changed"}})
+    saved = save_draft(draft, superuser, {"fields": {"title": "Changed"}}, expected_revision=0)
 
     assert saved.last_saved_by_id == superuser.pk
 
@@ -146,14 +146,46 @@ def test_owner_and_superuser_can_save_attachment_bytes(users, content_type):
 
     uploaded = SimpleUploadedFile("draft.txt", b"data", content_type="text/plain")
     with pytest.raises(DraftAccessError):
-        save_attachment(draft, other, uploaded, field_name="file_upload")
+        save_attachment(
+            draft,
+            other,
+            uploaded,
+            field_name="file_upload",
+            expected_revision=0,
+            expected_attachment=None,
+        )
 
-    save_attachment(draft, superuser, uploaded, field_name="file_upload")
+    save_attachment(
+        draft,
+        superuser,
+        uploaded,
+        field_name="file_upload",
+        expected_revision=0,
+        expected_attachment=None,
+    )
     assert AdminDraftAttachment.objects.filter(draft=draft).exists()
     draft.refresh_from_db()
     assert draft.last_saved_by_id == superuser.pk
     assert draft.draft_revision == 1
     assert draft.expires_at > timezone.now()
+
+
+@pytest.mark.parametrize("field_name", ["", "x" * 101])
+@pytest.mark.django_db
+def test_save_attachment_rejects_invalid_field_name(users, content_type, field_name):
+    owner, _, _ = users
+    draft, _ = create_draft(owner, content_type)
+    uploaded = SimpleUploadedFile("draft.txt", b"data", content_type="text/plain")
+
+    with pytest.raises(DraftStateError, match="field name"):
+        save_attachment(
+            draft,
+            owner,
+            uploaded,
+            field_name=field_name,
+            expected_revision=0,
+            expected_attachment=None,
+        )
 
 
 @pytest.mark.django_db
@@ -167,7 +199,7 @@ def test_disabled_configuration_blocks_new_draft_and_persistence_operations(user
     with pytest.raises(DraftStateError, match="disabled"):
         create_draft(owner, content_type)
     with pytest.raises(DraftStateError, match="disabled"):
-        save_draft(draft, owner, {})
+        save_draft(draft, owner, {}, expected_revision=0)
 
 
 @pytest.mark.django_db

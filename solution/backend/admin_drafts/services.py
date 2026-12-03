@@ -47,6 +47,22 @@ def can_manage_draft(user, draft):
     return bool(user and user.is_authenticated and (user.is_superuser or draft.owner_id == user.pk))
 
 
+def attachment_data(attachment):
+    if attachment is None:
+        return None
+    return {
+        "field_name": attachment.field_name,
+        "original_filename": attachment.original_filename,
+        "content_type": attachment.content_type,
+        "size": attachment.size,
+        "sha256": attachment.sha256,
+    }
+
+
+def attachment_snapshot(draft):
+    return attachment_data(getattr(draft, "attachment", None))
+
+
 @transaction.atomic
 def create_draft(owner, content_type, *, target=None, label="", payload=None, base_snapshot=None, now=None):
     """Create an active draft without touching the target object."""
@@ -97,14 +113,16 @@ def create_draft(owner, content_type, *, target=None, label="", payload=None, ba
 
 
 @transaction.atomic
-def save_draft(draft, user, payload, *, expected_revision=None, label=None, now=None):
+def save_draft(draft, user, payload, *, expected_revision, label=None, now=None):
     """Persist draft state only and increment its optimistic revision."""
 
     _ensure_drafts_enabled()
+    if type(expected_revision) is not int or expected_revision < 0:
+        raise DraftStateError("A valid draft revision is required.")
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
     if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
-    if expected_revision is not None and draft.draft_revision != expected_revision:
+    if draft.draft_revision != expected_revision:
         raise DraftRevisionConflict("The draft was changed by another request.")
     if not isinstance(payload, dict):
         raise DraftStateError("Draft payload must be an object.")
@@ -155,15 +173,30 @@ def rebase_draft(draft, user, payload, base_snapshot, *, expected_revision, disc
 
 
 @transaction.atomic
-def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
+def save_attachment(
+    draft,
+    user,
+    uploaded_file,
+    *,
+    field_name,
+    expected_revision,
+    expected_attachment,
+    now=None,
+):
     """Store the one draft attachment without creating an S3 or model object."""
 
     _ensure_drafts_enabled()
     draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
     if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
-    if not field_name:
-        raise DraftStateError("An attachment field name is required.")
+    if type(expected_revision) is not int or expected_revision < 0:
+        raise DraftStateError("A valid draft revision is required for attachment uploads.")
+    if draft.draft_revision < expected_revision:
+        raise DraftRevisionConflict("The attachment request has a future draft revision.")
+    if attachment_snapshot(draft) != expected_attachment:
+        raise DraftRevisionConflict("A staged attachment was replaced by another request.")
+    if not isinstance(field_name, str) or not field_name or len(field_name) > 100:
+        raise DraftStateError("A valid attachment field name is required.")
 
     max_size = AdminDraftConfiguration.get_solo().max_attachment_size_mb * 1024 * 1024
     if uploaded_file.size > max_size:
@@ -189,11 +222,11 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
     draft.expires_at = _expiry_time(now)
     draft.draft_revision += 1
     draft.save(update_fields=("draft_revision", "last_saved_by", "expires_at", "updated_at"))
-    return attachment
+    return attachment, draft.draft_revision
 
 
 @transaction.atomic
-def publish_draft(draft, user, *, target=None):
+def publish_draft(draft, user):
     """Delete a successfully published draft and staged attachment bytes."""
 
     _ensure_drafts_enabled()
@@ -204,11 +237,6 @@ def publish_draft(draft, user, *, target=None):
     if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
 
-    if target is not None:
-        draft.target_object_id = str(target.pk)
-    attachment = getattr(draft, "attachment", None)
-    if attachment is not None:
-        attachment.delete()
     draft.delete()
     return None
 

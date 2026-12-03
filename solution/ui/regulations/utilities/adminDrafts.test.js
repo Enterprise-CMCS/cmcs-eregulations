@@ -7,17 +7,23 @@ function createPage() {
         <div
             id="admin-draft-state"
             data-draft-revision="0"
+            data-draft-attachment="null"
             data-draft-save-url="/admin/drafts/1/save/"
             data-draft-discard-url="/admin/drafts/1/discard/"
             data-draft-attachment-url="/admin/drafts/1/attachment/"
         ></div>
         <div id="admin-draft-save-conflict-panel" hidden></div>
+        <div id="admin-draft-attachment-conflict-panel" hidden></div>
+        <div id="admin-draft-attachment-error-panel" hidden></div>
         <form id="publiclink_form" method="post">
             <input name="title" value="Draft title">
             <input name="enabled" type="checkbox" checked>
+            <select name="subjects" multiple><option value="1" selected>One</option><option value="2">Two</option></select>
+            <select id="id_subjects_from" name="subjects_old" class="filtered" multiple><option value="3">Source-only</option></select>
             <input name="rows-TOTAL_FORMS" value="1">
             <input name="rows-INITIAL_FORMS" value="0">
             <input name="rows-0-name" value="Inline value">
+            <input name="rows-0-enabled" type="checkbox" checked>
             <input name="file_upload" type="file">
             <button type="submit" name="_save">Save</button>
         </form>
@@ -52,9 +58,74 @@ describe("admin draft tracker", () => {
         const request = fetchFunction.mock.calls[0][1];
         const payload = JSON.parse(request.body).payload;
         expect(payload.fields).toEqual({ title: "Draft title", enabled: true });
-        expect(payload.inlines.rows[0]).toEqual({ name: "Inline value" });
+        expect(payload.many_to_many.subjects).toEqual(["1"]);
+        expect(payload.many_to_many).not.toHaveProperty("subjects_old");
+        expect(payload.inlines.rows[0]).toEqual({ name: "Inline value", enabled: true });
         expect(tracker.formPayload().fields.title).toBe("Draft title");
         await vi.waitFor(() => expect(document.querySelector("#admin-draft-status").textContent).toBe("Draft saved"));
+        tracker.destroy();
+    });
+
+    it("preserves empty multiple-selects and unchecked inline checkboxes", () => {
+        const tracker = createAdminDraftTracker({ fetchFunction: vi.fn() });
+        const subjects = document.querySelector("select[name='subjects']");
+        [...subjects.options].forEach((option) => {
+            option.selected = false;
+        });
+        document.querySelector("input[name='rows-0-enabled']").checked = false;
+
+        const payload = tracker.formPayload();
+
+        expect(payload.many_to_many.subjects).toEqual([]);
+        expect(payload.inlines.rows[0].enabled).toBe(false);
+        tracker.destroy();
+    });
+
+    it("sends edits made while an autosave is in flight before reporting saved", async () => {
+        let resolveFirstSave;
+        const latestPayload = {
+            fields: { title: "Second value", enabled: true },
+            many_to_many: { subjects: ["1"] },
+            inlines: { rows: [{ name: "Inline value", enabled: true }] },
+        };
+        const fetchFunction = vi.fn()
+            .mockImplementationOnce(() => new Promise((resolve) => {
+                resolveFirstSave = resolve;
+            }))
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({ draft_revision: 2, payload: latestPayload }),
+            });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        const title = document.querySelector("input[name='title']");
+        title.value = "First value";
+        title.dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+        expect(fetchFunction).toHaveBeenCalledTimes(1);
+
+        title.value = "Second value";
+        title.dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+        const flush = tracker.flush();
+        resolveFirstSave({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                draft_revision: 1,
+                payload: { ...tracker.formPayload(), fields: { ...tracker.formPayload().fields, title: "First value" } },
+            }),
+        });
+
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(2));
+        const firstBody = JSON.parse(fetchFunction.mock.calls[0][1].body);
+        const secondBody = JSON.parse(fetchFunction.mock.calls[1][1].body);
+        expect(firstBody.payload.fields.title).toBe("First value");
+        expect(secondBody.base_payload.fields.title).toBe("First value");
+        expect(secondBody.payload.fields.title).toBe("Second value");
+        await flush;
+
+        expect(document.querySelector("#admin-draft-status").textContent).toBe("Draft saved");
         tracker.destroy();
     });
 
@@ -375,7 +446,16 @@ describe("admin draft tracker", () => {
         const fetchFunction = vi.fn().mockResolvedValue({
             ok: true,
             status: 200,
-            json: async () => ({ draft_revision: 1 }),
+            json: async () => ({
+                draft_revision: 1,
+                attachment: {
+                    field_name: "file_upload",
+                    original_filename: "draft.txt",
+                    content_type: "text/plain",
+                    size: 10,
+                    sha256: "a".repeat(64),
+                },
+            }),
         });
         const tracker = createAdminDraftTracker({ fetchFunction });
         const file = new File(["draft file"], "draft.txt", { type: "text/plain" });
@@ -389,6 +469,237 @@ describe("admin draft tracker", () => {
         expect(url).toBe("/admin/drafts/1/attachment/");
         expect(options.body.get("field_name")).toBe("file_upload");
         expect(options.body.get("file").name).toBe("draft.txt");
+        expect(options.body.get("expected_revision")).toBe("0");
+        expect(options.body.get("expected_attachment")).toBe("null");
+        await vi.waitFor(() => expect(JSON.parse(
+            document.querySelector("#admin-draft-state").dataset.draftAttachment,
+        ).sha256).toBe("a".repeat(64)));
+        tracker.destroy();
+    });
+
+    it("keeps failed attachment uploads blocking until retried or discarded", async () => {
+        const attachment = {
+            field_name: "file_upload",
+            original_filename: "retry.txt",
+            content_type: "text/plain",
+            size: 5,
+            sha256: "c".repeat(64),
+        };
+        const fetchFunction = vi.fn()
+            .mockResolvedValueOnce({ ok: false, status: 500 })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    draft_revision: 1,
+                    payload: {
+                        fields: { title: "Edited while upload failed", enabled: true },
+                        many_to_many: { subjects: ["1"] },
+                        inlines: { rows: [{ name: "Inline value", enabled: true }] },
+                    },
+                    attachment: null,
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({ draft_revision: 2, attachment }),
+            });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        const fileInput = document.querySelector("input[name='file_upload']");
+        Object.defineProperty(fileInput, "files", {
+            configurable: true,
+            value: [new File(["retry"], "retry.txt", { type: "text/plain" })],
+        });
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+        const panel = document.querySelector("#admin-draft-attachment-error-panel");
+        await vi.waitFor(() => expect(panel.hidden).toBe(false));
+        expect(panel.textContent).toContain("retry.txt");
+        const title = document.querySelector("input[name='title']");
+        title.value = "Edited while upload failed";
+        title.dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+        expect(await tracker.flush()).toBe(false);
+        expect(fetchFunction).toHaveBeenCalledTimes(2);
+        expect(fetchFunction.mock.calls[1][0]).toBe("/admin/drafts/1/save/");
+        expect(document.querySelector("#admin-draft-status").textContent)
+            .toContain("retry or discard");
+
+        const link = document.createElement("a");
+        link.href = "http://localhost/admin/next/";
+        document.body.append(link);
+        const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+        link.dispatchEvent(click);
+        expect(click.defaultPrevented).toBe(true);
+
+        panel.querySelector("button").click();
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(3));
+        await vi.waitFor(() => expect(JSON.parse(
+            document.querySelector("#admin-draft-state").dataset.draftAttachment,
+        ).original_filename).toBe("retry.txt"));
+        expect(panel.hidden).toBe(true);
+        tracker.destroy();
+    });
+
+    it("keeps failed attachment uploads blocking until the user retries or discards", async () => {
+        const attachment = {
+            field_name: "file_upload",
+            original_filename: "retry.txt",
+            content_type: "text/plain",
+            size: 5,
+            sha256: "c".repeat(64),
+        };
+        const fetchFunction = vi.fn()
+            .mockResolvedValueOnce({ ok: false, status: 500 })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    draft_revision: 1,
+                    payload: {
+                        fields: { title: "Edited while upload failed", enabled: true },
+                        many_to_many: { subjects: ["1"] },
+                        inlines: { rows: [{ name: "Inline value", enabled: true }] },
+                    },
+                    attachment: null,
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({ draft_revision: 2, attachment }),
+            });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        const fileInput = document.querySelector("input[name='file_upload']");
+        Object.defineProperty(fileInput, "files", {
+            configurable: true,
+            value: [new File(["retry"], "retry.txt", { type: "text/plain" })],
+        });
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+        const panel = document.querySelector("#admin-draft-attachment-error-panel");
+        await vi.waitFor(() => expect(panel.hidden).toBe(false));
+        expect(panel.textContent).toContain("retry.txt");
+        const title = document.querySelector("input[name='title']");
+        title.value = "Edited while upload failed";
+        title.dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+
+        expect(fetchFunction).toHaveBeenCalledTimes(2);
+        expect(fetchFunction.mock.calls[1][0]).toBe("/admin/drafts/1/save/");
+        expect(document.querySelector("#admin-draft-status").textContent)
+            .toContain("retry or discard");
+        expect(await tracker.flush()).toBe(false);
+        const submit = new Event("submit", { bubbles: true, cancelable: true });
+        document.querySelector("form[id$='_form']").dispatchEvent(submit);
+        expect(submit.defaultPrevented).toBe(true);
+
+        const link = document.createElement("a");
+        link.href = "http://localhost/admin/next/";
+        document.body.append(link);
+        const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+        link.dispatchEvent(click);
+        expect(click.defaultPrevented).toBe(true);
+
+        panel.querySelector("button").click();
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(3));
+        await vi.waitFor(() => expect(JSON.parse(
+            document.querySelector("#admin-draft-state").dataset.draftAttachment,
+        ).original_filename).toBe("retry.txt"));
+        expect(panel.hidden).toBe(true);
+        tracker.destroy();
+    });
+
+    it("asks before replacing a newer attachment staged by another session", async () => {
+        const latestAttachment = {
+            field_name: "file_upload",
+            original_filename: "other-tab.pdf",
+            content_type: "application/pdf",
+            size: 12,
+            sha256: "b".repeat(64),
+        };
+        const fetchFunction = vi.fn()
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 409,
+                json: async () => ({ draft_revision: 2, attachment: latestAttachment }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    draft_revision: 3,
+                    attachment: {
+                        field_name: "file_upload",
+                        original_filename: "draft.txt",
+                        content_type: "text/plain",
+                        size: 10,
+                        sha256: "a".repeat(64),
+                    },
+                }),
+            });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        const file = new File(["draft file"], "draft.txt", { type: "text/plain" });
+        const fileInput = document.querySelector("input[name='file_upload']");
+        Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+        const panel = document.querySelector("#admin-draft-attachment-conflict-panel");
+        await vi.waitFor(() => expect(panel.hidden).toBe(false));
+        expect(panel.textContent).toContain("other-tab.pdf");
+        expect(panel.textContent).toContain("draft.txt");
+        expect(document.querySelector("#admin-draft-status").textContent)
+            .toContain("choose which file");
+
+        const title = document.querySelector("input[name='title']");
+        title.value = "Edited while choosing attachment";
+        title.dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(750);
+        await Promise.resolve();
+        expect(document.querySelector("#admin-draft-status").textContent)
+            .toContain("choose which file");
+        expect(fetchFunction).toHaveBeenCalledTimes(1);
+
+        panel.querySelector("button:last-child").click();
+        await vi.waitFor(() => expect(fetchFunction).toHaveBeenCalledTimes(2));
+        const replacementRequest = fetchFunction.mock.calls[1][1].body;
+        expect(replacementRequest.get("expected_revision")).toBe("2");
+        expect(JSON.parse(replacementRequest.get("expected_attachment"))).toEqual(latestAttachment);
+        expect(replacementRequest.get("file").name).toBe("draft.txt");
+        tracker.destroy();
+    });
+
+    it("keeps the newer staged attachment when that choice is selected", async () => {
+        const latestAttachment = {
+            field_name: "file_upload",
+            original_filename: "other-tab.pdf",
+            content_type: "application/pdf",
+            size: 12,
+            sha256: "b".repeat(64),
+        };
+        const fetchFunction = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 409,
+            json: async () => ({ draft_revision: 2, attachment: latestAttachment }),
+        });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        const fileInput = document.querySelector("input[name='file_upload']");
+        Object.defineProperty(fileInput, "files", {
+            configurable: true,
+            value: [new File(["local"], "local.pdf", { type: "application/pdf" })],
+        });
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+        const panel = document.querySelector("#admin-draft-attachment-conflict-panel");
+        await vi.waitFor(() => expect(panel.hidden).toBe(false));
+
+        panel.querySelector("button:first-of-type").click();
+
+        expect(panel.hidden).toBe(true);
+        expect(fileInput.value).toBe("");
+        expect(JSON.parse(document.querySelector("#admin-draft-state").dataset.draftAttachment))
+            .toEqual(latestAttachment);
+        expect(fetchFunction).toHaveBeenCalledTimes(1);
         tracker.destroy();
     });
 
