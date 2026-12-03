@@ -67,6 +67,7 @@ def test_attachment_endpoint_rejects_files_over_configured_limit(owner, draft):
     )
 
     assert response.status_code == 400
+    assert response.json()["detail"] == "The draft operation could not be completed."
     assert not AdminDraftAttachment.objects.filter(draft=draft).exists()
 
 
@@ -101,6 +102,7 @@ def test_attachment_endpoint_rejects_upload_when_drafts_are_disabled(owner, draf
     )
 
     assert response.status_code == 400
+    assert response.json()["detail"] == "The draft operation could not be completed."
     assert not AdminDraftAttachment.objects.filter(draft=draft).exists()
 
 

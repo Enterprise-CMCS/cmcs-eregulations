@@ -129,6 +129,7 @@ def test_draft_create_rejects_malformed_nested_payload():
     )
 
     assert response.status_code == 400
+    assert response.json()["detail"] == "The draft operation could not be completed."
     assert not AdminDraft.objects.filter(owner=user).exists()
 
 
@@ -171,6 +172,7 @@ def test_draft_save_requires_non_negative_integer_revision(users, draft, revisio
     )
 
     assert response.status_code == 400
+    assert response.json()["detail"] == "A valid expected_revision is required."
     draft.refresh_from_db()
     assert draft.draft_revision == 0
     assert draft.payload == {"fields": {"title": "Draft"}}
@@ -321,6 +323,7 @@ def test_disabled_configuration_blocks_draft_save(users, draft):
         content_type="application/json",
     )
     assert save_response.status_code == 400
+    assert save_response.json()["detail"] == "The draft operation could not be completed."
     draft.refresh_from_db()
     assert draft.payload == {"fields": {"title": "Draft"}}
 
@@ -333,6 +336,7 @@ def test_other_user_cannot_discard_draft(users, draft):
     discard = client.post(reverse("admin_drafts:discard", args=[draft.pk]))
 
     assert discard.status_code == 403
+    assert discard.json()["detail"] == "This draft operation is not permitted."
 
 
 @pytest.mark.django_db

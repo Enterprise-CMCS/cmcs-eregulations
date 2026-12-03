@@ -115,8 +115,8 @@ def draft_create(request):
     try:
         validate_draft_payload(data["payload"])
         validate_draft_payload(metadata["base_snapshot"])
-    except ValueError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except ValueError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
     if not isinstance(metadata.get("content_type_id"), int) or not isinstance(metadata.get("label"), str):
         return JsonResponse({"detail": "Draft creation metadata is invalid."}, status=400)
     if metadata.get("target_object_id") is not None and not isinstance(metadata["target_object_id"], str):
@@ -145,12 +145,12 @@ def draft_create(request):
             payload=data["payload"],
             base_snapshot=metadata["base_snapshot"],
         )
-    except (ContentType.DoesNotExist, KeyError, TypeError, ValueError) as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
-    except DraftAccessError as exc:
-        return JsonResponse({"detail": str(exc)}, status=403)
-    except DraftStateError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except (ContentType.DoesNotExist, KeyError, TypeError, ValueError):
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
+    except DraftAccessError:
+        return JsonResponse({"detail": "This draft operation is not permitted."}, status=403)
+    except DraftStateError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
     if not created:
         return JsonResponse({
             "detail": "A draft already exists for this object.",
@@ -177,10 +177,10 @@ def _save_draft_without_merge(request, draft, payload, *, expected_revision, lab
         return JsonResponse({"detail": "Draft revision conflict.", "draft": _draft_data(current)}, status=409)
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
-    except DraftAccessError as exc:
-        return JsonResponse({"detail": str(exc)}, status=403)
-    except DraftStateError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except DraftAccessError:
+        return JsonResponse({"detail": "This draft operation is not permitted."}, status=403)
+    except DraftStateError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
     return JsonResponse(_draft_data(saved))
 
 
@@ -221,10 +221,10 @@ def _retry_draft_merge(request, draft_id, base_payload, local_payload, label):
         )
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
-    except DraftAccessError as exc:
-        return JsonResponse({"detail": str(exc)}, status=403)
-    except DraftStateError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except DraftAccessError:
+        return JsonResponse({"detail": "This draft operation is not permitted."}, status=403)
+    except DraftStateError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
     return JsonResponse({**_draft_data(saved), "merged": True})
 
 
@@ -263,10 +263,10 @@ def _save_draft_with_merge(request, draft, base_payload, payload, choices, *, ex
         return _retry_draft_merge(request, draft.pk, base_payload, payload, label)
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
-    except DraftAccessError as exc:
-        return JsonResponse({"detail": str(exc)}, status=403)
-    except DraftStateError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except DraftAccessError:
+        return JsonResponse({"detail": "This draft operation is not permitted."}, status=403)
+    except DraftStateError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
 
     if choices:
         return JsonResponse({**_draft_data(saved), "resolved": True})
@@ -308,8 +308,8 @@ def draft_save(request, draft_id):
         validate_draft_payload(data["payload"])
         if base_payload is not None:
             validate_draft_payload(base_payload)
-    except ValueError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except ValueError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
     if not isinstance(choices, dict) or any(value not in {"current", "draft"} for value in choices.values()):
         return JsonResponse({"detail": "Conflict choices are invalid."}, status=400)
     if choices and base_payload is None:
@@ -344,10 +344,10 @@ def draft_discard(request, draft_id):
         return JsonResponse({"detail": "Draft not found."}, status=404)
     try:
         discard_draft(draft, request.user)
-    except DraftAccessError as exc:
-        return JsonResponse({"detail": str(exc)}, status=403)
-    except DraftStateError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except DraftAccessError:
+        return JsonResponse({"detail": "This draft operation is not permitted."}, status=403)
+    except DraftStateError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
     return JsonResponse({"deleted": True})
@@ -394,8 +394,8 @@ def draft_attachment(request, draft_id):
             expected_revision=expected_revision,
             expected_attachment=expected_attachment,
         )
-    except DraftAccessError as exc:
-        return JsonResponse({"detail": str(exc)}, status=403)
+    except DraftAccessError:
+        return JsonResponse({"detail": "This draft operation is not permitted."}, status=403)
     except DraftRevisionConflict:
         try:
             latest = AdminDraft.objects.get(pk=draft_id)
@@ -406,8 +406,8 @@ def draft_attachment(request, draft_id):
             "draft_revision": latest.draft_revision,
             "attachment": attachment_snapshot(latest),
         }, status=409)
-    except DraftStateError as exc:
-        return JsonResponse({"detail": str(exc)}, status=400)
+    except DraftStateError:
+        return JsonResponse({"detail": "The draft operation could not be completed."}, status=400)
     except AdminDraft.DoesNotExist:
         return JsonResponse({"detail": "Draft not found."}, status=404)
     return JsonResponse({
