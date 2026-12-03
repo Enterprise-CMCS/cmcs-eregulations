@@ -196,45 +196,22 @@ class DraftableAdminMixin:
         super().save_model(request, obj, form, change, *args, **kwargs)
         request._admin_draft_saved_object = obj
 
-    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
-        viewing_current = request.GET.get("view_current") == "1"
-        drafts_enabled = AdminDraftConfiguration.get_solo().drafts_enabled
-        draft = None
-        obj = None
-        if request.method == "POST":
-            draft = self._get_requested_draft(request)
-            if draft is not None and not drafts_enabled:
-                messages.error(request, "Draft saving is currently disabled. Discard the draft or try again later.")
-                return HttpResponseRedirect(request.get_full_path())
-            if draft is not None:
-                obj = self.get_object(request, unquote(object_id)) if object_id is not None else None
-                self._validate_draft_target(draft, obj)
-                if obj is not None:
-                    conflicts = self._conflict_fields(
-                        draft,
-                        self._canonical_payload(request, obj),
-                        self._submitted_payload(request, obj),
-                    )
-                    if conflicts:
-                        return self._conflict_response(request, draft, conflicts)
-                self._restore_attachment(request, draft)
+    def _prepare_draft_post(self, request, object_id, draft):
+        obj = self.get_object(request, unquote(object_id)) if object_id is not None else None
+        self._validate_draft_target(draft, obj)
+        if obj is not None:
+            conflicts = self._conflict_fields(
+                draft,
+                self._canonical_payload(request, obj),
+                self._submitted_payload(request, obj),
+            )
+            if conflicts:
+                return obj, self._conflict_response(request, draft, conflicts)
+        self._restore_attachment(request, draft)
+        return obj, None
 
-        response = super().changeform_view(request, object_id, form_url, extra_context)
-        if request.method == "POST" and draft is not None:
-            saved_object = getattr(request, "_admin_draft_saved_object", None)
-            if response.status_code in {301, 302, 303, 307, 308} and saved_object is not None:
-                publish_draft(draft, request.user, target=saved_object)
-            if hasattr(response, "context_data"):
-                response.context_data.update(self._draft_context(request, draft))
-            return response
-        if request.method != "GET" or not hasattr(response, "context_data"):
-            return response
-
-        context = response.context_data
-        draft = self._get_draft(
-            request,
-            context.get("original"),
-        )
+    def _apply_get_draft_context(self, request, context, drafts_enabled, viewing_current):
+        draft = self._get_draft(request, context.get("original"))
         if draft is None:
             if not viewing_current and drafts_enabled:
                 context.update(self._pending_draft_context(
@@ -253,11 +230,11 @@ class DraftableAdminMixin:
                         current_draft,
                     ),
                     "admin_view_current_object_type": self.model._meta.verbose_name,
+                    "admin_form_read_only": True,
                 })
-                context["admin_form_read_only"] = True
             elif not drafts_enabled:
                 context["admin_form_read_only"] = True
-            return response
+            return
 
         self._restore_form(context["adminform"].form, draft.payload)
         self._restore_inline_formsets(context.get("inline_admin_formsets", ()), draft.payload)
@@ -272,6 +249,34 @@ class DraftableAdminMixin:
                 draft.payload,
             )
             context["admin_draft_current_url"] = self._current_admin_url(context["original"])
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        viewing_current = request.GET.get("view_current") == "1"
+        drafts_enabled = AdminDraftConfiguration.get_solo().drafts_enabled
+        draft = None
+        if request.method == "POST":
+            draft = self._get_requested_draft(request)
+            if draft is not None and not drafts_enabled:
+                messages.error(request, "Draft saving is currently disabled. Discard the draft or try again later.")
+                return HttpResponseRedirect(request.get_full_path())
+            if draft is not None:
+                _, conflict_response = self._prepare_draft_post(request, object_id, draft)
+                if conflict_response is not None:
+                    return conflict_response
+
+        response = super().changeform_view(request, object_id, form_url, extra_context)
+        if request.method == "POST" and draft is not None:
+            saved_object = getattr(request, "_admin_draft_saved_object", None)
+            if response.status_code in {301, 302, 303, 307, 308} and saved_object is not None:
+                publish_draft(draft, request.user, target=saved_object)
+            if hasattr(response, "context_data"):
+                response.context_data.update(self._draft_context(request, draft))
+            return response
+        if request.method != "GET" or not hasattr(response, "context_data"):
+            return response
+
+        context = response.context_data
+        self._apply_get_draft_context(request, context, drafts_enabled, viewing_current)
         return response
 
     def _draft_context(self, request, draft, *, drafts_enabled=True):

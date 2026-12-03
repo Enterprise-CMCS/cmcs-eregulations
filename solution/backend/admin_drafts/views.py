@@ -80,6 +80,12 @@ def draft_create(request):
         return JsonResponse({"detail": "Draft creation metadata is invalid."}, status=400)
     if not isinstance(data, dict) or not isinstance(data.get("payload"), dict):
         return JsonResponse({"detail": "Request must include an object payload."}, status=400)
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("base_snapshot"), dict):
+        return JsonResponse({"detail": "Draft creation metadata is invalid."}, status=400)
+    if not isinstance(metadata.get("content_type_id"), int) or not isinstance(metadata.get("label"), str):
+        return JsonResponse({"detail": "Draft creation metadata is invalid."}, status=400)
+    if metadata.get("target_object_id") is not None and not isinstance(metadata["target_object_id"], str):
+        return JsonResponse({"detail": "Draft creation metadata is invalid."}, status=400)
 
     try:
         content_type = ContentType.objects.get(pk=metadata["content_type_id"])

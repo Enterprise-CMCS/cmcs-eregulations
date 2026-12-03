@@ -372,6 +372,10 @@ export class BackendStack extends cdk.Stack {
             target: {
                 arn: expireDraftsLambda.functionArn,
                 roleArn: expireDraftsSchedulerRole.roleArn,
+                retryPolicy: {
+                    maximumEventAgeInSeconds: 3600,
+                    maximumRetryAttempts: 2,
+                },
             },
         });
 
