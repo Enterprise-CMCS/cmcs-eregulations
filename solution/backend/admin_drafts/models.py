@@ -55,7 +55,6 @@ class AdminDraft(models.Model):
     label = models.CharField(max_length=255, blank=True)
     payload = models.JSONField(default=dict)
     base_snapshot = models.JSONField(default=dict)
-    base_revision = models.CharField(max_length=255, blank=True)
     draft_revision = models.PositiveIntegerField(default=0)
     last_saved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

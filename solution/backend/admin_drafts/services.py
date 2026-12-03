@@ -8,7 +8,6 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .models import AdminDraft, AdminDraftAttachment, AdminDraftConfiguration
-from .serialization import payload_revision
 
 
 class DraftAccessError(PermissionError):
@@ -72,7 +71,6 @@ def create_draft(owner, content_type, *, target=None, label="", payload=None, ba
                 label=label,
                 payload=deepcopy(payload),
                 base_snapshot=deepcopy(base_snapshot),
-                base_revision=payload_revision(base_snapshot),
                 last_saved_by=owner,
                 expires_at=_expiry_time(now),
             )

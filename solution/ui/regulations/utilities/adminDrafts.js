@@ -113,7 +113,6 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
     const applyDraftResult = (result) => {
         state.dataset.draftId = result.id;
         state.dataset.draftRevision = String(result.draft_revision);
-        state.dataset.draftDetailUrl = result.detail_url;
         state.dataset.draftSaveUrl = result.save_url;
         state.dataset.draftDiscardUrl = result.discard_url;
         state.dataset.draftAttachmentUrl = result.attachment_url;

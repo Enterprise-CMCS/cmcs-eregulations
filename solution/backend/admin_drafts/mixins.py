@@ -26,9 +26,6 @@ class DraftableAdminMixin:
     def _draft_content_type(self):
         return ContentType.objects.get_for_model(self.model, for_concrete_model=False)
 
-    def _draft_target(self, obj):
-        return obj if obj is not None and getattr(obj, "pk", None) is not None else None
-
     def _get_requested_draft(self, request):
         draft_id = request.GET.get("draft") or request.POST.get("_admin_draft_id")
         if not draft_id:
@@ -282,7 +279,6 @@ class DraftableAdminMixin:
             "admin_draft": draft,
             "admin_draft_id": str(draft.pk),
             "admin_draft_revision": draft.draft_revision,
-            "admin_draft_detail_url": reverse("admin_drafts:detail", args=[draft.pk]),
             "admin_draft_save_url": reverse("admin_drafts:save", args=[draft.pk]),
             "admin_draft_discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
             "admin_draft_attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),

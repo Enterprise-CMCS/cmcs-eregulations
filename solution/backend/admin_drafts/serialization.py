@@ -1,10 +1,8 @@
 """Side-effect-free serialization helpers for draft-capable Admin forms."""
 
-import json
 from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
-from hashlib import sha256
 from uuid import UUID
 
 from django import forms
@@ -96,13 +94,6 @@ def serialize_form_payload(form, formsets=()):
     if inlines:
         payload["inlines"] = inlines
     return payload
-
-
-def payload_revision(payload):
-    """Return a deterministic revision for a JSON-compatible draft payload."""
-
-    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return sha256(serialized.encode("utf-8")).hexdigest()
 
 
 def payload_diff_paths(first, second, prefix=""):

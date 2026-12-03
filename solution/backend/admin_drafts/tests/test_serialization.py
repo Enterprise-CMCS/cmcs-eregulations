@@ -3,7 +3,7 @@ from django.forms import formset_factory
 from django.http import QueryDict
 
 from admin_drafts.models import AdminDraft
-from admin_drafts.serialization import payload_revision, serialize_form_payload
+from admin_drafts.serialization import serialize_form_payload
 
 
 class ExampleForm(forms.Form):
@@ -45,10 +45,3 @@ def test_serialize_formset_preserves_rows_and_delete_flags():
             {"name": "two", "DELETE": True},
         ]
     }
-
-
-def test_payload_revision_is_deterministic_for_mapping_order():
-    first = {"fields": {"title": "Draft", "enabled": True}}
-    second = {"fields": {"enabled": True, "title": "Draft"}}
-
-    assert payload_revision(first) == payload_revision(second)
