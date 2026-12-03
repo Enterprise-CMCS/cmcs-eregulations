@@ -51,7 +51,6 @@ def _draft_data(draft):
         "created_at": draft.created_at.isoformat(),
         "updated_at": draft.updated_at.isoformat(),
         "expires_at": draft.expires_at.isoformat() if draft.expires_at else None,
-        "detail_url": reverse("admin_drafts:detail", args=[draft.pk]),
         "save_url": reverse("admin_drafts:save", args=[draft.pk]),
         "discard_url": reverse("admin_drafts:discard", args=[draft.pk]),
         "attachment_url": reverse("admin_drafts:attachment", args=[draft.pk]),

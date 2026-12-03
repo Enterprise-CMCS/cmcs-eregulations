@@ -232,8 +232,6 @@ class DraftableAdminMixin:
                     "admin_view_current_object_type": self.model._meta.verbose_name,
                     "admin_form_read_only": True,
                 })
-            elif not drafts_enabled:
-                context["admin_form_read_only"] = True
             return
 
         self._restore_form(context["adminform"].form, draft.payload)

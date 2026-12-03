@@ -121,6 +121,8 @@ def test_disabled_drafts_do_not_create_pending_form_state():
 
     assert "admin_draft" not in response.context_data
     assert "admin_draft_pending" not in response.context_data
+    assert not response.context_data.get("admin_form_read_only", False)
+    assert all(not field.disabled for field in response.context_data["adminform"].form.fields.values())
 
 
 @pytest.mark.django_db

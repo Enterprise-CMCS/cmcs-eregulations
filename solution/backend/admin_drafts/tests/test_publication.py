@@ -9,10 +9,15 @@ from django.test import RequestFactory
 from admin_drafts.mixins import DraftableAdminMixin
 from admin_drafts.models import AdminDraft, AdminDraftConfiguration
 from admin_drafts.services import create_draft
+from resources.models import PublicLink
 
 
 class DraftConfigurationAdmin(DraftableAdminMixin, admin.ModelAdmin):
     fields = ("drafts_enabled", "retention_days", "max_attachment_size_mb")
+
+
+class DraftPublicLinkAdmin(DraftableAdminMixin, admin.ModelAdmin):
+    fields = ("title", "url")
 
 
 def _request(path, user, data=None):
@@ -48,7 +53,7 @@ def test_explicit_admin_save_publishes_draft():
     draft = _create_existing_draft(model_admin, user, configuration)
 
     request = _request(
-        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/?draft={draft.pk}",
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/",
         user,
         {
             "drafts_enabled": "on",
@@ -63,6 +68,35 @@ def test_explicit_admin_save_publishes_draft():
     configuration.refresh_from_db()
     assert response.status_code in {301, 302, 303, 307, 308}
     assert configuration.retention_days == 120
+    assert not AdminDraft.objects.filter(pk=draft.pk).exists()
+
+
+@pytest.mark.django_db
+def test_explicit_admin_save_publishes_lazy_created_new_object_draft():
+    user = get_user_model().objects.create_superuser(username="root")
+    model_admin = DraftPublicLinkAdmin(PublicLink, admin.site)
+    get_request = RequestFactory().get("/admin/resources/publiclink/add/")
+    get_request.user = user
+    pending = model_admin.add_view(get_request)
+    metadata = loads(pending.context_data["admin_draft_base_token"])
+    draft, _ = create_draft(
+        user,
+        model_admin._draft_content_type(),
+        payload={"fields": {"title": "Saved public link", "url": ""}},
+        base_snapshot=metadata["base_snapshot"],
+        label=metadata["label"],
+    )
+
+    request = _request(
+        "/admin/resources/publiclink/add/",
+        user,
+        {"title": "Saved public link", "url": "", "_save": "Save", "_admin_draft_id": str(draft.pk)},
+    )
+    response = model_admin.add_view(request)
+
+    assert response.status_code in {301, 302, 303, 307, 308}
+    saved_link = PublicLink.objects.get(title="Saved public link")
+    assert saved_link.pk is not None
     assert not AdminDraft.objects.filter(pk=draft.pk).exists()
 
 
@@ -92,6 +126,32 @@ def test_explicit_admin_save_is_blocked_when_draft_persistence_is_disabled():
     assert response.status_code == 302
     assert configuration.retention_days == 90
     assert AdminDraft.objects.filter(pk=draft.pk).exists()
+
+
+@pytest.mark.django_db
+def test_explicit_admin_save_without_a_draft_works_when_drafts_are_disabled():
+    user = get_user_model().objects.create_superuser(username="root")
+    configuration = AdminDraftConfiguration.get_solo()
+    configuration.drafts_enabled = False
+    configuration.save()
+    model_admin = DraftConfigurationAdmin(AdminDraftConfiguration, admin.site)
+    request = _request(
+        f"/admin/admin_drafts/admindraftconfiguration/{configuration.pk}/change/",
+        user,
+        {
+            "retention_days": "120",
+            "max_attachment_size_mb": "10",
+            "_save": "Save",
+        },
+    )
+
+    response = model_admin.change_view(request, str(configuration.pk))
+
+    configuration.refresh_from_db()
+    assert response.status_code in {301, 302, 303, 307, 308}
+    assert configuration.retention_days == 120
+    assert configuration.drafts_enabled is False
+    assert not AdminDraft.objects.filter(owner=user).exists()
 
 
 @pytest.mark.django_db
@@ -150,5 +210,6 @@ def test_current_version_link_bypasses_draft_restoration():
     content = response.content.decode()
     assert "You're viewing the currently saved version" in content
     assert f'?draft={draft.pk}' in content
-    assert "admin-view-current-disabled" in content
+    assert 'data-admin-view-current-edit' in content
+    assert 'a:not([data-admin-view-current-edit])' in content
     assert "beforeinput" in content

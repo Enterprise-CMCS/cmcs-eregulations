@@ -54,7 +54,7 @@
         <ul class="messagelist">
             <li class="info">
                 You're viewing the currently saved version of this {{ admin_view_current_object_type }}.
-                <a href="{{ admin_view_current_edit_url }}">Click here to edit.</a>
+                <a href="{{ admin_view_current_edit_url }}" data-admin-view-current-edit>Click here to edit.</a>
             </li>
         </ul>
     {% endif %}
@@ -99,13 +99,14 @@
                 control.disabled = true;
             });
             currentForm?.classList.add("admin-view-current");
-            currentForm?.querySelectorAll("a").forEach((link) => {
+            currentForm?.querySelectorAll("a:not([data-admin-view-current-edit])").forEach((link) => {
                 link.classList.add("admin-view-current-disabled");
                 link.setAttribute("aria-disabled", "true");
                 link.setAttribute("tabindex", "-1");
             });
             currentForm?.addEventListener("click", (event) => {
-                if (event.target.closest("a, input, select, textarea, button")) event.preventDefault();
+                const control = event.target.closest("a, input, select, textarea, button");
+                if (control && !control.matches("a[data-admin-view-current-edit]")) event.preventDefault();
             });
             currentForm?.addEventListener("beforeinput", (event) => event.preventDefault());
         </script>

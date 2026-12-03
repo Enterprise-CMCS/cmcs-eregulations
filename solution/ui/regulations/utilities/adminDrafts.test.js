@@ -73,7 +73,6 @@ describe("admin draft tracker", () => {
             json: async () => ({
                 id: "created-draft",
                 draft_revision: 0,
-                detail_url: "/admin/drafts/created-draft/",
                 save_url: "/admin/drafts/created-draft/save/",
                 discard_url: "/admin/drafts/created-draft/discard/",
                 attachment_url: "/admin/drafts/created-draft/attachment/",
@@ -93,6 +92,44 @@ describe("admin draft tracker", () => {
         expect(discardButton.className).toBe("");
         expect(discardButton.hasAttribute("aria-disabled")).toBe(false);
         expect(discardButton.hasAttribute("tabindex")).toBe(false);
+        tracker.destroy();
+    });
+
+    it("flushes a lazy draft before explicit Admin Save and submits its draft ID", async () => {
+        const state = document.querySelector("#admin-draft-state");
+        delete state.dataset.draftSaveUrl;
+        state.dataset.draftCreateUrl = "/admin/drafts/create/";
+        state.dataset.draftBaseToken = "signed-base-token";
+        state.dataset.draftPending = "true";
+        const form = document.querySelector("#publiclink_form");
+        const saveButton = form.querySelector("button[name='_save']");
+        const requestSubmit = vi.fn();
+        form.requestSubmit = requestSubmit;
+        const fetchFunction = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 201,
+            json: async () => ({
+                id: "published-draft",
+                draft_revision: 0,
+                save_url: "/admin/drafts/published-draft/save/",
+                discard_url: "/admin/drafts/published-draft/discard/",
+                attachment_url: "/admin/drafts/published-draft/attachment/",
+            }),
+        });
+        const tracker = createAdminDraftTracker({ fetchFunction });
+        form.querySelector("input[name='title']").dispatchEvent(new Event("input", { bubbles: true }));
+        const submitEvent = new SubmitEvent("submit", {
+            bubbles: true,
+            cancelable: true,
+            submitter: saveButton,
+        });
+
+        form.dispatchEvent(submitEvent);
+
+        expect(submitEvent.defaultPrevented).toBe(true);
+        await vi.waitFor(() => expect(requestSubmit).toHaveBeenCalledWith(saveButton));
+        expect(fetchFunction.mock.calls[0][0]).toBe("/admin/drafts/create/");
+        expect(form.querySelector("input[name='_admin_draft_id']").value).toBe("published-draft");
         tracker.destroy();
     });
 

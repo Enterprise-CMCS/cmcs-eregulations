@@ -118,6 +118,14 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         state.dataset.draftDiscardUrl = result.discard_url;
         state.dataset.draftAttachmentUrl = result.attachment_url;
         state.dataset.draftPending = "false";
+        let draftIdInput = form.querySelector("input[name='_admin_draft_id']");
+        if (!draftIdInput) {
+            draftIdInput = documentObject.createElement("input");
+            draftIdInput.type = "hidden";
+            draftIdInput.name = "_admin_draft_id";
+            form.append(draftIdInput);
+        }
+        draftIdInput.value = result.id;
         if (discardButton) {
             discardButton.classList.remove("admin-draft-disabled");
             discardButton.removeAttribute("aria-disabled");
@@ -258,7 +266,14 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         }, SAVE_DELAY_MS);
     };
 
-    const flush = () => save().catch(() => false);
+    const flush = async () => {
+        try {
+            if (attachmentUpload) await attachmentUpload;
+            return await save();
+        } catch {
+            return false;
+        }
+    };
 
     const discardedFormUrl = () => {
         const url = new URL(windowObject.location.href);
@@ -315,6 +330,24 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         form.addEventListener("input", scheduleSave);
         form.addEventListener("change", scheduleSave);
     }
+    let submittingAfterFlush = false;
+    const handleSubmit = (event) => {
+        if (!persistenceEnabled || submittingAfterFlush || (!dirty && !saving && !attachmentUpload)) return;
+        event.preventDefault();
+        windowObject.clearTimeout(saveTimer);
+        const submitter = event.submitter;
+        flush().then((saved) => {
+            if (!saved) return;
+            submittingAfterFlush = true;
+            try {
+                if (submitter) form.requestSubmit(submitter);
+                else form.requestSubmit();
+            } finally {
+                submittingAfterFlush = false;
+            }
+        });
+    };
+    if (persistenceEnabled) form.addEventListener("submit", handleSubmit);
     const handleDiscardClick = (event) => {
         event.preventDefault();
         discard();
@@ -335,6 +368,7 @@ export function createAdminDraftTracker({ documentObject = document, windowObjec
         if (persistenceEnabled) {
             form.removeEventListener("input", scheduleSave);
             form.removeEventListener("change", scheduleSave);
+            form.removeEventListener("submit", handleSubmit);
         }
         discardButton?.removeEventListener("click", handleDiscardClick);
         if (persistenceEnabled) {

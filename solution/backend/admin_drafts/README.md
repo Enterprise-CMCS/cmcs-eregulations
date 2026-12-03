@@ -46,9 +46,10 @@ govern actual saves and draft API operations.
 
 Disabling `AdminDraftConfiguration.drafts_enabled` prevents new draft creation,
 autosaves, attachment uploads, and publication. Existing drafts remain
-readable and discardable. Forms without an existing draft render without draft
-state, while an existing draft is shown as non-persistent until the feature is
-enabled again.
+readable and discardable. Forms without an existing draft use the normal Admin
+form and save only when the user explicitly clicks Save. An existing draft is
+shown read-only and non-persistent until the feature is enabled again or the
+draft is discarded.
 
 ## Troubleshooting
 
