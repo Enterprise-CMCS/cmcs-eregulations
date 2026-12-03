@@ -23,6 +23,12 @@
             opacity: 0.5;
             pointer-events: none;
         }
+
+        #content-main form.admin-view-current a.admin-view-current-disabled {
+            cursor: default;
+            opacity: 0.5;
+            pointer-events: none;
+        }
     </style>
 {% endblock %}
 
@@ -81,11 +87,22 @@
     {{ block.super }}
     {% if admin_view_current %}
         <script>
+            const currentForm = document.querySelector("#content-main form");
             document.querySelectorAll(
                 "#content-main form input:not([type=hidden]), #content-main form select, #content-main form textarea, #content-main form button"
             ).forEach((control) => {
                 control.disabled = true;
             });
+            currentForm?.classList.add("admin-view-current");
+            currentForm?.querySelectorAll("a").forEach((link) => {
+                link.classList.add("admin-view-current-disabled");
+                link.setAttribute("aria-disabled", "true");
+                link.setAttribute("tabindex", "-1");
+            });
+            currentForm?.addEventListener("click", (event) => {
+                if (event.target.closest("a, input, select, textarea, button")) event.preventDefault();
+            });
+            currentForm?.addEventListener("beforeinput", (event) => event.preventDefault());
         </script>
     {% endif %}
     <script src="{% static 'js/admin-drafts.js' %}" defer></script>
