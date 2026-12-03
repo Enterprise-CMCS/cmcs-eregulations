@@ -145,6 +145,9 @@ def save_attachment(draft, user, uploaded_file, *, field_name, now=None):
             "updated_at": now,
         },
     )
+    draft.last_saved_by = user
+    draft.expires_at = _expiry_time(now)
+    draft.save(update_fields=("last_saved_by", "expires_at", "updated_at"))
     return attachment
 
 
@@ -153,7 +156,10 @@ def publish_draft(draft, user, *, target=None):
     """Delete a successfully published draft and staged attachment bytes."""
 
     _ensure_drafts_enabled()
-    draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
+    try:
+        draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
+    except AdminDraft.DoesNotExist:
+        return None
     if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
 
@@ -199,7 +205,10 @@ def expire_drafts(*, now=None, batch_size=100):
 def discard_draft(draft, user):
     """Delete a draft while leaving every canonical object untouched."""
 
-    draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
+    try:
+        draft = AdminDraft.objects.select_for_update().get(pk=draft.pk)
+    except AdminDraft.DoesNotExist:
+        return None
     if not can_manage_draft(user, draft):
         raise DraftAccessError("You do not have access to this draft.")
     draft.delete()

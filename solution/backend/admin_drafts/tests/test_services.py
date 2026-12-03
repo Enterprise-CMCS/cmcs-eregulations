@@ -96,6 +96,9 @@ def test_owner_and_superuser_can_save_attachment_bytes(users, content_type):
 
     save_attachment(draft, superuser, uploaded, field_name="file_upload")
     assert AdminDraftAttachment.objects.filter(draft=draft).exists()
+    draft.refresh_from_db()
+    assert draft.last_saved_by_id == superuser.pk
+    assert draft.expires_at > timezone.now()
 
 
 @pytest.mark.django_db

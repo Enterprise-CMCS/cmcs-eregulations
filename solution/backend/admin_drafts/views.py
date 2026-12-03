@@ -158,8 +158,13 @@ def draft_save(request, draft_id):
             label=data.get("label"),
         )
     except DraftRevisionConflict:
-        current = AdminDraft.objects.get(pk=draft_id)
+        try:
+            current = AdminDraft.objects.get(pk=draft_id)
+        except AdminDraft.DoesNotExist:
+            return JsonResponse({"detail": "Draft not found."}, status=404)
         return JsonResponse({"detail": "Draft revision conflict.", "draft": _draft_data(current)}, status=409)
+    except AdminDraft.DoesNotExist:
+        return JsonResponse({"detail": "Draft not found."}, status=404)
     except DraftAccessError as exc:
         return JsonResponse({"detail": str(exc)}, status=403)
     except DraftStateError as exc:
@@ -181,6 +186,8 @@ def draft_discard(request, draft_id):
         return JsonResponse({"detail": str(exc)}, status=403)
     except DraftStateError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
+    except AdminDraft.DoesNotExist:
+        return JsonResponse({"detail": "Draft not found."}, status=404)
     return JsonResponse({"deleted": True})
 
 
@@ -208,6 +215,8 @@ def draft_attachment(request, draft_id):
         return JsonResponse({"detail": str(exc)}, status=403)
     except DraftStateError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
+    except AdminDraft.DoesNotExist:
+        return JsonResponse({"detail": "Draft not found."}, status=404)
     return JsonResponse({
         "field_name": attachment.field_name,
         "original_filename": attachment.original_filename,
