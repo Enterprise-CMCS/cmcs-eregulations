@@ -14,30 +14,35 @@ export class WafConstruct extends Construct {
     /** Reference to the created CloudWatch Log Group */
     private readonly logGroup: logs.LogGroup;
 
-    constructor(scope: Construct, id: string, stageConfig: StageConfig) {
+    constructor(scope: Construct, id: string, stageConfig: StageConfig, resourcePrefix = '') {
         super(scope, id);
+
+        const getResourceName = (name: string): string =>
+            stageConfig.getResourceName(resourcePrefix ? `${resourcePrefix}-${name}` : name);
+        const getOptionalPrefixName = (name: string): string =>
+            resourcePrefix ? getResourceName(name) : name;
 
         // Create the log group with required prefix
         this.logGroup = new logs.LogGroup(this, 'WafLogGroup', {
-            logGroupName: `aws-waf-logs-${stageConfig.getResourceName('waf')}`,
+            logGroupName: `aws-waf-logs-${getResourceName('waf')}`,
             retention: logs.RetentionDays.ONE_MONTH,
             removalPolicy: cdk.RemovalPolicy.DESTROY,
         });
 
         // Create the WAFv2 Web ACL
         this.webAcl = new wafv2.CfnWebACL(this, 'APIGatewayWAF', {
-            name: stageConfig.getResourceName('APIGateway-eregs-allow-usa-plus-territories'),
+            name: getResourceName('APIGateway-eregs-allow-usa-plus-territories'),
             defaultAction: { allow: {} },
             scope: 'REGIONAL',
             visibilityConfig: {
                 cloudWatchMetricsEnabled: true,
-                metricName: stageConfig.getResourceName('api-metrics'),
+                metricName: getResourceName('api-metrics'),
                 sampledRequestsEnabled: true,
             },
             rules: [
                 // GeoMatch Rule (Block non-USA and territories)
                 {
-                    name: stageConfig.getResourceName('block-non-usa-territories'),
+                    name: getResourceName('block-non-usa-territories'),
                     priority: 0,
                     statement: {
                         notStatement: {
@@ -51,13 +56,13 @@ export class WafConstruct extends Construct {
                     action: { block: {} },
                     visibilityConfig: {
                         cloudWatchMetricsEnabled: true,
-                        metricName: stageConfig.getResourceName('non-usa-territories-metric'),
+                        metricName: getResourceName('non-usa-territories-metric'),
                         sampledRequestsEnabled: true,
                     },
                 },
                 // Rate Limit Rule
                 {
-                    name: stageConfig.getResourceName('rate-limit'),
+                    name: getResourceName('rate-limit'),
                     priority: 1,
                     statement: {
                         rateBasedStatement: {
@@ -68,13 +73,13 @@ export class WafConstruct extends Construct {
                     action: { block: {} },
                     visibilityConfig: {
                         cloudWatchMetricsEnabled: true,
-                        metricName: stageConfig.getResourceName('rate-limit-metric'),
+                        metricName: getResourceName('rate-limit-metric'),
                         sampledRequestsEnabled: true,
                     },
                 },
                 // AWS Managed Rule Sets
                 {
-                    name: 'AWSManagedRulesCommonRuleSet',
+                    name: getOptionalPrefixName('AWSManagedRulesCommonRuleSet'),
                     priority: 2,
                     overrideAction: { none: {} },
                     statement: {
@@ -92,12 +97,12 @@ export class WafConstruct extends Construct {
                     },
                     visibilityConfig: {
                         cloudWatchMetricsEnabled: true,
-                        metricName: 'AWSManagedRulesCommonRuleSetMetric',
+                        metricName: getOptionalPrefixName('AWSManagedRulesCommonRuleSetMetric'),
                         sampledRequestsEnabled: true,
                     },
                 },
                 {
-                    name: 'AWSManagedRulesKnownBadInputsRuleSet',
+                    name: getOptionalPrefixName('AWSManagedRulesKnownBadInputsRuleSet'),
                     priority: 3,
                     overrideAction: { none: {} },
                     statement: {
@@ -108,7 +113,7 @@ export class WafConstruct extends Construct {
                     },
                     visibilityConfig: {
                         cloudWatchMetricsEnabled: true,
-                        metricName: 'AWSManagedRulesKnownBadInputsRuleSetMetric',
+                        metricName: getOptionalPrefixName('AWSManagedRulesKnownBadInputsRuleSetMetric'),
                         sampledRequestsEnabled: true,
                     },
                 },
@@ -141,7 +146,10 @@ export class WafConstruct extends Construct {
         loggingConfig.node.addDependency(this.webAcl);
 
         // Add resource tags
-        cdk.Tags.of(this).add('Name', `eregs-waf-${stageConfig.environment}`);
+        cdk.Tags.of(this).add(
+            'Name',
+            `eregs-waf-${stageConfig.environment}${resourcePrefix ? `-${resourcePrefix}` : ''}`,
+        );
         cdk.Tags.of(this).add('Environment', stageConfig.environment);
         cdk.Tags.of(this).add('Service', 'eregs-waf');
     }
