@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -254,3 +255,52 @@ def test_eua_scope_falls_back_to_local_login_without_id_token():
 
     assert response.status_code == 302
     assert response.url.startswith("/login/?next=")
+
+
+def test_expired_admin_browser_request_uses_enabled_admin_login_with_next():
+    current_request = request(path="/admin/resources/internallink/1/change/?draft=draft-id", accept="text/html")
+    middleware = SessionSecurityMiddleware(lambda request: object())
+
+    with (
+        override_settings(ADMIN_LOGIN_ENABLED_OVERRIDE="true"),
+        patch.object(SessionSecurityConfiguration, "get_solo", return_value=config(idle_timeout_enabled=True)),
+        patch("regulations.middleware.get_session_timeout_state", return_value=SimpleNamespace(expired=True)),
+    ):
+        response = middleware(current_request)
+
+    assert response.status_code == 302
+    assert response.url.startswith("/admin/login/?next=")
+    assert "%2Fadmin%2Fresources%2Finternallink%2F1%2Fchange%2F%3Fdraft%3Ddraft-id" in response.url
+
+
+def test_expired_admin_browser_request_uses_public_login_when_admin_login_disabled():
+    current_request = request(path="/admin/resources/internallink/add/?draft=draft-id", accept="text/html")
+    middleware = SessionSecurityMiddleware(lambda request: object())
+
+    with (
+        override_settings(ADMIN_LOGIN_ENABLED_OVERRIDE="false"),
+        patch.object(SessionSecurityConfiguration, "get_solo", return_value=config(idle_timeout_enabled=True)),
+        patch("regulations.middleware.get_session_timeout_state", return_value=SimpleNamespace(expired=True)),
+    ):
+        response = middleware(current_request)
+
+    assert response.status_code == 302
+    assert response.url.startswith("/login/?next=")
+
+
+def test_expired_admin_draft_request_returns_json_reauthentication_url():
+    current_request = request(path="/admin/drafts/draft-id/save/", accept="application/json")
+    current_request.META["HTTP_X_ADMIN_DRAFT_NEXT"] = "/admin/resources/internallink/add/?draft=draft-id"
+    middleware = SessionSecurityMiddleware(lambda request: object())
+
+    with (
+        override_settings(ADMIN_LOGIN_ENABLED_OVERRIDE="false"),
+        patch.object(SessionSecurityConfiguration, "get_solo", return_value=config(idle_timeout_enabled=True)),
+        patch("regulations.middleware.get_session_timeout_state", return_value=SimpleNamespace(expired=True)),
+    ):
+        response = middleware(current_request)
+
+    assert response.status_code == 401
+    response_data = json.loads(response.content)
+    assert response_data["reauthentication_url"].startswith("/login/?next=")
+    assert "draft-id" in response_data["reauthentication_url"]

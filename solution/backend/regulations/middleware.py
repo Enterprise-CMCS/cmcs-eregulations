@@ -1,8 +1,10 @@
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.models import AnonymousUser
+from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 
+from admin_drafts.auth import admin_reauthentication_url, is_admin_request
 from regulations.models import SiteConfiguration
 
 from .logout import build_eua_logout_url
@@ -54,6 +56,16 @@ class SessionSecurityMiddleware:
         return auth_views.redirect_to_login(request.get_full_path(), login_url=reverse("custom_login"))
 
     def _expired_response(self, request, policy, id_token):
+        if is_admin_request(request):
+            next_path = request.headers.get("X-Admin-Draft-Next")
+            login_url = admin_reauthentication_url(request, next_path)
+            if policy.logout_scope == SessionSecurityConfiguration.LOGOUT_SCOPE_EUA:
+                eua_logout_url = build_eua_logout_url(request, id_token, post_logout_redirect_uri=login_url)
+                if eua_logout_url is not None:
+                    return redirect(eua_logout_url)
+            if self._is_browser_navigation(request):
+                return redirect(login_url)
+            return JsonResponse({"detail": "Authentication is required.", "reauthentication_url": login_url}, status=401)
         if not policy.redirect_to_login_on_timeout or not self._is_browser_navigation(request):
             return None
         if policy.logout_scope == SessionSecurityConfiguration.LOGOUT_SCOPE_EUA:

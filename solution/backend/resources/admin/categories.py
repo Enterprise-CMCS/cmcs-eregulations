@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.db.models import Prefetch
 
+from admin_drafts.mixins import DraftableAdminMixin
 from common.admin import CustomAdminMixin
 from resources.models import (
     AbstractCategory,
@@ -11,7 +12,7 @@ from resources.models import (
 )
 
 
-class AbstractCategoryAdmin(CustomAdminMixin, admin.ModelAdmin):
+class AbstractCategoryAdmin(DraftableAdminMixin, CustomAdminMixin, admin.ModelAdmin):
     pass
 
 

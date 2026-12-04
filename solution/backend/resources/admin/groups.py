@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.db.models import Count
 
+from admin_drafts.mixins import DraftableAdminMixin
 from common.admin import CustomAdminMixin
 from resources.models import (
     AbstractResource,
@@ -9,7 +10,7 @@ from resources.models import (
 
 
 @admin.register(ResourceGroup)
-class ResourceGroupAdmin(CustomAdminMixin, admin.ModelAdmin):
+class ResourceGroupAdmin(DraftableAdminMixin, CustomAdminMixin, admin.ModelAdmin):
     admin_priority = 50
     list_display = ["name", "common_identifiers", "number_of_resources"]
     list_display_links = ["name", "common_identifiers", "number_of_resources"]

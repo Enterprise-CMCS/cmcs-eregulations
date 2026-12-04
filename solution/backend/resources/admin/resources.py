@@ -12,6 +12,7 @@ from django.db.models.functions import Concat
 from django.urls import reverse
 from django.utils.html import format_html
 
+from admin_drafts.mixins import DraftableAdminMixin
 from common.admin import CustomAdminMixin
 from common.filters import IndexPopulatedFilter
 from resources.models import (
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 # Make changes that apply to all resource admin pages, or public or internal pages here.
 
 
-class AbstractResourceAdmin(CustomAdminMixin, admin.ModelAdmin):
+class AbstractResourceAdmin(DraftableAdminMixin, CustomAdminMixin, admin.ModelAdmin):
     actions = [actions.mark_approved, actions.mark_not_approved, actions.extract_text]
     filter_horizontal = ["cfr_citations", "act_citations", "usc_citations", "subjects"]
     empty_value_display = "NONE"

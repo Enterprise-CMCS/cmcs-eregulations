@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "build:components": "LIB_NAME=components vite build --emptyOutDir",
+    "build:admin-drafts": "LIB_NAME=adminDrafts vite build",
     "watch-build:components": "LIB_NAME=components vite build --watch --emptyOutDir",
     "build:main": "LIB_NAME=main vite build",
     "watch-build:main": "LIB_NAME=main vite build --watch emptyOutDir",
-    "build": "npm run build:components && npm run build:main"
+    "build": "npm run build:components && npm run build:main && npm run build:admin-drafts"
   },
   "dependencies": {
     "@vitejs/plugin-vue": "6.0.11",

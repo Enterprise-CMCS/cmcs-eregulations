@@ -12,6 +12,7 @@ import {
     aws_ssm as ssm,
     aws_logs as logs,
     aws_iam as iam,
+    aws_scheduler as scheduler,
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { StageConfig } from '../../config/stage-config';
@@ -349,6 +350,34 @@ export class BackendStack extends cdk.Stack {
         const createDbLambda = createDockerLambda('CreateDb', 'createdb.Dockerfile', 'createdb.handler', 900);
         const dropDbLambda = createDockerLambda('DropDb', 'dropdb.Dockerfile', 'dropdb.handler');
         const createSuLambda = createDockerLambda('CreateSu', 'createsu.Dockerfile', 'createsu.handler');
+        const expireDraftsLambda = createDockerLambda('ExpireDrafts', 'expiredrafts.Dockerfile', 'expiredrafts.handler', 900);
+
+        const expireDraftsSchedulerRole = new iam.Role(this, 'ExpireDraftsSchedulerRole', {
+            assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com'),
+        });
+        expireDraftsSchedulerRole.addToPolicy(new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ['lambda:InvokeFunction'],
+            resources: [expireDraftsLambda.functionArn],
+        }));
+
+        new scheduler.CfnSchedule(this, 'ExpireDraftsSchedule', {
+            name: stageConfig.getResourceName('expire-drafts-schedule'),
+            scheduleExpression: 'cron(0 3 ? * SUN *)',
+            scheduleExpressionTimezone: 'America/New_York',
+            state: 'ENABLED',
+            flexibleTimeWindow: {
+                mode: 'OFF',
+            },
+            target: {
+                arn: expireDraftsLambda.functionArn,
+                roleArn: expireDraftsSchedulerRole.roleArn,
+                retryPolicy: {
+                    maximumEventAgeInSeconds: 3600,
+                    maximumRetryAttempts: 2,
+                },
+            },
+        });
 
         // Create authorizer Lambda for non-prod environments
         let authorizerLambda;
@@ -404,6 +433,16 @@ export class BackendStack extends cdk.Stack {
                 }),
             );
         });
+
+        expireDraftsLambda.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ['secretsmanager:GetSecretValue'],
+                resources: [
+                    `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${SECRET_NAMES.DB_CREDENTIALS}*`,
+                ],
+            }),
+        );
 
         regSiteLambda.addToRolePolicy(
             new iam.PolicyStatement({
@@ -478,6 +517,7 @@ export class BackendStack extends cdk.Stack {
             CreateDbLambdaArn: createDbLambda.functionArn,
             DropDbLambdaArn: dropDbLambda.functionArn,
             CreateSuLambdaArn: createSuLambda.functionArn,
+            ExpireDraftsLambdaArn: expireDraftsLambda.functionArn,
         };
 
         Object.entries(lambdaOutputs).forEach(([name, value]) => {

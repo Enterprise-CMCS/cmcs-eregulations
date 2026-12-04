@@ -1,0 +1,216 @@
+{% extends "admin/change_form.html" %}
+{% load admin_modify static %}
+
+{% block extrastyle %}
+    {{ block.super }}
+    <style>
+        #admin-draft-status {
+            display: block;
+            line-height: 20px;
+            padding: 3px 3px;
+        }
+
+        .object-tools li {
+            vertical-align: middle;
+        }
+
+        .object-tools li + li {
+            margin-left: 6px;
+        }
+
+        #admin-draft-discard.admin-draft-disabled {
+            cursor: default;
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        #content-main form.admin-view-current a.admin-view-current-disabled {
+            cursor: default;
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        .admin-draft-conflict-panel {
+            margin: 1rem 0;
+            padding: 1rem;
+            border: 1px solid #b45309;
+            border-left-width: 5px;
+            background: #fffbeb;
+        }
+
+        .admin-draft-conflict-panel h2 {
+            margin-top: 0;
+        }
+
+        .admin-draft-conflict-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .admin-draft-conflict-table th,
+        .admin-draft-conflict-table td {
+            padding: 0.6rem;
+            border: 1px solid #d1d5db;
+            text-align: left;
+            vertical-align: center;
+        }
+
+        .admin-draft-conflict-table pre {
+            max-height: 12rem;
+            overflow: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .admin-draft-conflict-choice {
+            display: block;
+            margin-top: 0.5rem;
+        }
+
+        .admin-draft-conflict-summary {
+            margin: 0.75rem 0;
+            overflow-wrap: anywhere;
+        }
+
+        .admin-draft-conflict-actions {
+            margin-top: 1rem !important;
+            padding: 10px 15px !important;
+        }
+    </style>
+{% endblock %}
+
+{% block object-tools %}
+    {% if not is_popup %}
+        {% if admin_draft or admin_draft_pending %}
+            <ul class="object-tools">
+                <li><span id="admin-draft-status" role="status" aria-live="polite">{% if admin_draft_persistence_disabled %}Draft saving disabled{% elif admin_draft %}Draft saved{% else %}Draft not saved{% endif %}</span></li>
+                <li><a href="#" id="admin-draft-discard"{% if admin_draft_pending %} aria-disabled="true" class="admin-draft-disabled" tabindex="-1"{% endif %}>Discard draft</a></li>
+                {% if change %}{% change_form_object_tools %}{% endif %}
+            </ul>
+        {% else %}
+            {{ block.super }}
+        {% endif %}
+    {% else %}
+        {{ block.super }}
+    {% endif %}
+{% endblock %}
+
+{% block form_top %}
+    {{ block.super }}
+    {% if admin_view_current %}
+        <ul class="messagelist">
+            <li class="info">
+                You're viewing the currently saved version of this {{ admin_view_current_object_type }}.
+                <a href="{{ admin_view_current_edit_url }}" data-admin-view-current-edit>Click here to edit.</a>
+            </li>
+        </ul>
+    {% endif %}
+    {% if admin_draft_persistence_disabled %}
+        <ul class="messagelist">
+            <li class="warning">Draft saving is currently disabled. You can discard this draft, but changes cannot be saved.</li>
+        </ul>
+    {% endif %}
+    {% if admin_draft_payload_invalid %}
+        <ul class="messagelist">
+            <li class="error">This draft cannot be restored because its saved form data is invalid. Discard it to start a new draft.</li>
+        </ul>
+    {% endif %}
+    {% if admin_draft_merge_status %}
+        <ul class="messagelist">
+            {% if admin_draft_merge_status == "resolved" %}
+                <li class="info">Conflict choices were applied to your draft. Review the merged form, then click Save to publish.</li>
+            {% else %}
+                <li class="info">Non-conflicting changes were merged into your draft. Review the merged form, then click Save to publish.</li>
+            {% endif %}
+        </ul>
+    {% endif %}
+    {% if admin_draft or admin_draft_pending %}
+        {% if admin_draft_conflicts %}
+            <section class="admin-draft-conflict-panel" id="admin-draft-conflicts" aria-labelledby="admin-draft-conflict-title">
+                <h2 id="admin-draft-conflict-title">Resolve overlapping changes</h2>
+                <p>These fields changed in both the current version and your draft. Choose which value to keep for each field. Applying choices updates the draft only; click Save afterward to publish.</p>
+                <p><a href="{{ admin_draft_current_url }}" target="_blank" rel="noopener">View the currently saved version</a></p>
+                <table class="admin-draft-conflict-table">
+                    <thead>
+                        <tr><th scope="col">Field</th><th scope="col">Original</th><th scope="col">Currently saved</th><th scope="col">Your draft</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for conflict in admin_draft_conflicts %}
+                            <tr>
+                                <th scope="row">{{ conflict.display_path }}</th>
+                                <td><pre>{{ conflict.base_display }}</pre></td>
+                                <td>
+                                    <pre>{{ conflict.current_display }}</pre>
+                                    <label class="admin-draft-conflict-choice">
+                                        <input type="radio" name="_draft_conflict_choice_{{ conflict.choice_key }}" value="current" required data-admin-draft-conflict-control>
+                                        Use saved value
+                                    </label>
+                                </td>
+                                <td>
+                                    <pre>{{ conflict.draft_display }}</pre>
+                                    <label class="admin-draft-conflict-choice">
+                                        <input type="radio" name="_draft_conflict_choice_{{ conflict.choice_key }}" value="draft" required data-admin-draft-conflict-control>
+                                        Keep my draft value
+                                    </label>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                <button type="submit" class="button admin-draft-conflict-actions" name="_resolve_draft_conflicts" value="1" formnovalidate data-admin-draft-conflict-control>Apply choices to draft</button>
+            </section>
+        {% elif admin_draft_conflict_auto_merge %}
+            <ul class="messagelist">
+                <li class="info">There are no overlapping field changes. Click Save to merge the current version into your draft, review the result, and then click Save again to publish.</li>
+            </ul>
+        {% endif %}
+        <div
+            id="admin-draft-state"
+            data-draft-id="{{ admin_draft_id|default:'' }}"
+            data-draft-pending="{{ admin_draft_pending|yesno:'true,false' }}"
+            data-draft-persistence-enabled="{{ admin_draft_persistence_enabled|yesno:'true,false' }}"
+            data-draft-revision="{{ admin_draft_revision|default:'0' }}"
+            data-draft-attachment="{{ admin_draft_attachment|default:'null' }}"
+            data-draft-save-url="{{ admin_draft_save_url|default:'' }}"
+            data-draft-discard-url="{{ admin_draft_discard_url|default:'' }}"
+            data-draft-attachment-url="{{ admin_draft_attachment_url|default:'' }}"
+            data-draft-create-url="{{ admin_draft_create_url|default:'' }}"
+            data-draft-base-token="{{ admin_draft_base_token|default:'' }}"
+            data-login-url="{{ admin_draft_login_url }}"
+        ></div>
+        {% if admin_draft %}
+            <input type="hidden" name="_admin_draft_id" value="{{ admin_draft_id }}">
+            <input type="hidden" name="_admin_draft_revision" value="{{ admin_draft_revision }}">
+            {% if admin_draft_conflict_hash %}<input type="hidden" name="_admin_draft_conflict_hash" value="{{ admin_draft_conflict_hash }}">{% endif %}
+        {% endif %}
+        <div id="admin-draft-save-conflict-panel" hidden></div>
+        <div id="admin-draft-attachment-conflict-panel" hidden></div>
+        <div id="admin-draft-attachment-error-panel" hidden></div>
+    {% endif %}
+{% endblock %}
+
+{% block admin_change_form_document_ready %}
+    {{ block.super }}
+    {% if admin_form_read_only %}
+        <script>
+            const currentForm = document.querySelector("#content-main form");
+            document.querySelectorAll(
+                "#content-main form input:not([type=hidden]), #content-main form select, #content-main form textarea, #content-main form button"
+            ).forEach((control) => {
+                control.disabled = true;
+            });
+            currentForm?.classList.add("admin-view-current");
+            currentForm?.querySelectorAll("a:not([data-admin-view-current-edit])").forEach((link) => {
+                link.classList.add("admin-view-current-disabled");
+                link.setAttribute("aria-disabled", "true");
+                link.setAttribute("tabindex", "-1");
+            });
+            currentForm?.addEventListener("click", (event) => {
+                const control = event.target.closest("a, input, select, textarea, button");
+                if (control && !control.matches("a[data-admin-view-current-edit]")) event.preventDefault();
+            });
+            currentForm?.addEventListener("beforeinput", (event) => event.preventDefault());
+        </script>
+    {% endif %}
+    <script src="{% static 'js/admin-drafts.js' %}" defer></script>
+{% endblock %}
