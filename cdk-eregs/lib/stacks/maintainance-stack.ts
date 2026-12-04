@@ -7,6 +7,7 @@ import {
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { StageConfig } from '../../config/stage-config';
+import { WafConstruct } from '../constructs/waf-construct';
 
 /**
  * Configuration for the Lambda function, including runtime, memory, timeout, handler, and code path.
@@ -169,6 +170,9 @@ export class MaintenanceApiStack extends cdk.Stack {
             apiKeyRequired: false, 
             methodResponses: [{ statusCode: '200' }] 
         });
+
+        const waf = new WafConstruct(this, 'MaintenanceWaf', stageConfig, 'maintenance');
+        waf.associateWithApiGateway(api);
 
         // ================================
         // STACK OUTPUTS
