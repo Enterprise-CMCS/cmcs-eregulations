@@ -25,4 +25,4 @@ jobs:
           webhook: ${{ secrets.PR_OBSERVER_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload: |
-            text: "${{ inputs.message }}"
+            {"text": ${{ toJSON(inputs.message) }}}
