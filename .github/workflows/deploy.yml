@@ -40,7 +40,7 @@ jobs:
     needs: val-deploy
     uses: ./.github/workflows/notify-slack.yml
     with:
-      message: "<!channel> ⏳ A deployment to production is awaiting approval. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Click here to approve or reject this deployment.>"
+      message: "<!channel> ⏳ A *Medicaid & CHIP eRegulations* deployment to production is awaiting approval. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Click here to approve or reject this deployment.>"
     secrets:
       PR_OBSERVER_SLACK_WEBHOOK_URL: ${{ secrets.PR_OBSERVER_SLACK_WEBHOOK_URL }}
 
@@ -64,6 +64,6 @@ jobs:
     needs: prod-deploy
     uses: ./.github/workflows/notify-slack.yml
     with:
-      message: "<!channel> ✅ Deployment to production succeeded! <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View workflow run.>"
+      message: "<!channel> 🚀 A *Medicaid & CHIP eRegulations* deployment to production succeeded! <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View workflow run.>"
     secrets:
       PR_OBSERVER_SLACK_WEBHOOK_URL: ${{ secrets.PR_OBSERVER_SLACK_WEBHOOK_URL }}
