@@ -7,6 +7,7 @@ on:
       - main
 
 permissions:
+  actions: read
   id-token: write
   contents: read
   pull-requests: write
@@ -14,6 +15,30 @@ permissions:
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
 jobs:
+  get-pr-info:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_summary: ${{ steps.pr-info.outputs.pr_summary }}
+    steps:
+      - name: Checkout PR info script
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Get included PRs since last production deployment
+        id: pr-info
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+        run: python3 .github/scripts/get_deploy_prs.py
+
   dev-deploy:
     uses: ./.github/workflows/deploy-to-env.yml
     with:
@@ -37,10 +62,10 @@ jobs:
       PR_OBSERVER_SLACK_WEBHOOK_URL: ${{ secrets.PR_OBSERVER_SLACK_WEBHOOK_URL }}
 
   notify-slack:
-    needs: val-deploy
+    needs: [get-pr-info, val-deploy]
     uses: ./.github/workflows/notify-slack.yml
     with:
-      message: "<!channel> ⏳ A deployment to production is awaiting approval. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Click here to approve or reject this deployment.>"
+      message: "<!channel> ⏳ A *Medicaid & CHIP eRegulations* deployment to production is awaiting approval. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Click here to approve or reject this deployment.>${{ needs.get-pr-info.outputs.pr_summary }}"
     secrets:
       PR_OBSERVER_SLACK_WEBHOOK_URL: ${{ secrets.PR_OBSERVER_SLACK_WEBHOOK_URL }}
 
@@ -58,4 +83,12 @@ jobs:
       invalidate_cache: true
     secrets:
       AWS_OIDC_ROLE_TO_ASSUME: ${{ secrets.AWS_OIDC_ROLE_TO_ASSUME }}
+      PR_OBSERVER_SLACK_WEBHOOK_URL: ${{ secrets.PR_OBSERVER_SLACK_WEBHOOK_URL }}
+
+  notify-prod-deploy-success:
+    needs: [get-pr-info, prod-deploy]
+    uses: ./.github/workflows/notify-slack.yml
+    with:
+      message: "<!channel> 🚀 A *Medicaid & CHIP eRegulations* deployment to production succeeded! <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View workflow run.>${{ needs.get-pr-info.outputs.pr_summary }}"
+    secrets:
       PR_OBSERVER_SLACK_WEBHOOK_URL: ${{ secrets.PR_OBSERVER_SLACK_WEBHOOK_URL }}
