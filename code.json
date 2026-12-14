@@ -6,20 +6,21 @@
   "permissions": {
     "licenses": [
       {
-        "URL": "https://github.com/Enterprise-CMCS/cmcs-eregulations/blob/main/LICENSE.md",
-        "name": "CC0-1.0"
+        "name": "CC0-1.0",
+        "URL": "https://github.com/Enterprise-CMCS/cmcs-eregulations/blob/main/LICENSE.md"
       }
     ],
-    "usageType": "openSource",
+    "usageType": [
+      "openSource"
+    ],
     "exemptionText": ""
   },
   "organization": "Centers for Medicare & Medicaid Services",
   "repositoryURL": "https://github.com/Enterprise-CMCS/cmcs-eregulations",
-  "projectURL": "",
   "repositoryHost": "github.com/Enterprise-CMCS",
   "repositoryVisibility": "public",
   "vcs": "git",
-  "laborHours": 21789,
+  "laborHours": 22504,
   "reuseFrequency": {
     "forks": 13,
     "clones": 0
@@ -35,21 +36,29 @@
     "JavaScript",
     "Python",
     "Vue",
-    "Go",
     "SCSS",
     "TypeScript",
     "HTML",
+    "Dockerfile",
     "Makefile",
     "Shell",
-    "Dockerfile",
     "CSS"
   ],
   "maintenance": "contract",
-  "contractNumber": "47QTCA21D006V:75FCMC21F0092",
+  "contractNumber": [
+    "47QTCA21D006V:75FCMC21F0092"
+  ],
+  "SBOM": "https://github.com/Enterprise-CMCS/cmcs-eregulations/network/dependencies",
+  "reusedCode": [
+    {
+      "name": "CMS Design System",
+      "URL": "https://github.com/CMSgov/design-system"
+    }
+  ],
   "date": {
     "created": "2020-09-28T15:44:46Z",
-    "lastModified": "2025-08-29T17:28:16Z",
-    "metaDataLastUpdated": "2025-09-01T00:20:40.631Z"
+    "lastModified": "2026-11-12T16:09:56Z",
+    "metadataLastUpdated": "2026-12-14T19:44:45.454Z"
   },
   "tags": [
     "regulations",
@@ -60,13 +69,12 @@
     "email": "eregulations-dev@a1msolutions.com",
     "name": "Britta Gustafson"
   },
-  "feedbackMechanisms": [
-    "eregulations-dev@a1msolutions.com"
-  ],
+  "feedbackMechanism": "mailto:eregulations-dev@a1msolutions.com",
+  "AIUseCaseID": "0",
   "localisation": false,
   "repositoryType": "application",
   "userInput": true,
-  "fismaLevel": "Low",
+  "fismaLevel": "low",
   "group": "CMS CMCS DSG DIS",
   "projects": [
     "MACPRO"
@@ -74,12 +82,12 @@
   "systems": [
     "MACPRO"
   ],
-  "upstream": "https://github.com/Enterprise-CMCS/cmcs-eregulations/network/dependencies",
   "subsetInHealthcare": [
-    "Medicaid"
+    "medicaid",
+    "policy"
   ],
   "userType": [
-    "Government"
+    "government"
   ],
   "maturityModelTier": 3
 }
