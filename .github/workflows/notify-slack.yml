@@ -16,7 +16,6 @@ permissions: {}
 
 jobs:
   notify-slack:
-    name: Notify Slack
     runs-on: ubuntu-24.04
     steps:
       - name: Send message to Slack
