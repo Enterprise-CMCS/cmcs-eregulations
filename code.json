@@ -1,5 +1,6 @@
 {
   "name": "cmcs-eregulations",
+  "version": "",
   "description": "Web application for efficient in-depth research into Medicaid and CHIP policy, including statute, regulations, rules, and guidance",
   "longDescription": "eRegulations is a web application that reduces the time and effort required for policy staff to find, read, and analyze relevant statute, regulations, guidance, internal policy reference materials, and other policy information. By providing a comprehensive and easy-to-use policy reference tool with powerful cross-referencing and search options, this application radically improves the speed and efficiency of work such as: drafting and reviewing drafts of proposed rules, guidance, technical assistance, and other policy materials; reviewing and responding to requests; answering technical assistance questions; training staff, including new staff and transfers. eRegulations is different from existing websites because it brings many kinds of related policy resources into context with each other, instead of being the publisher of only a specific category of policy information.",
   "status": "Production",
@@ -19,8 +20,12 @@
   "repositoryURL": "https://github.com/Enterprise-CMCS/cmcs-eregulations",
   "repositoryHost": "github.com/Enterprise-CMCS",
   "repositoryVisibility": "public",
+  "homepageURL": "",
+  "downloadURL": "",
+  "disclaimerURL": "",
+  "disclaimerText": "",
   "vcs": "git",
-  "laborHours": 22504,
+  "laborHours": 22311,
   "reuseFrequency": {
     "forks": 13,
     "clones": 0
@@ -49,16 +54,18 @@
     "47QTCA21D006V:75FCMC24F0170"
   ],
   "SBOM": "https://github.com/Enterprise-CMCS/cmcs-eregulations/network/dependencies",
+  "relatedCode": [],
   "reusedCode": [
     {
       "name": "CMS Design System",
       "URL": "https://github.com/CMSgov/design-system"
     }
   ],
+  "partners": [],
   "date": {
     "created": "2020-09-28T15:44:46Z",
     "lastModified": "2026-11-12T16:09:56Z",
-    "metadataLastUpdated": "2026-12-14T19:44:45.454Z"
+    "metadataLastUpdated": "2027-01-01T00:16:48.726Z"
   },
   "tags": [
     "regulations",
